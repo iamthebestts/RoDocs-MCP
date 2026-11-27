@@ -8,7 +8,7 @@ import type { SeedManager } from "../scheduler/seed-manager.js";
 import { initIndexer } from "../search/index.js";
 import { createEmbeddingIndexer } from "../seed/runners.js";
 import { createServer, type ServerInstance } from "../server/index.js";
-import { createSeedManager } from "../server/seed-wiring.js";
+import { createSeedManager, schedulePeriodicJobs } from "../server/seed-wiring.js";
 import {
   createSyncStateManager,
   type IKeyValueStore,
@@ -20,6 +20,7 @@ import { logger } from "../utils/logger.js";
 import {
   DAEMON_HOST,
   DAEMON_PORT,
+  type DaemonFrame,
   encodeFrame,
   FrameDecoder,
   isJsonRpcMessage,
@@ -51,7 +52,6 @@ export interface RunningDaemonServer {
 }
 
 class SocketTransport implements Transport {
-  private readonly decoder = new FrameDecoder();
   private started = false;
 
   onclose?: () => void;
@@ -61,6 +61,8 @@ class SocketTransport implements Transport {
   constructor(
     private readonly socket: net.Socket,
     private readonly onActivity: () => void,
+    private readonly decoder: FrameDecoder = new FrameDecoder(),
+    private readonly initialMessages: DaemonFrame[] = [],
   ) {}
 
   async start(): Promise<void> {
@@ -69,6 +71,12 @@ class SocketTransport implements Transport {
     this.socket.on("data", this.onData);
     this.socket.on("error", this.onSocketError);
     this.socket.on("close", this.onSocketClose);
+    for (const message of this.initialMessages) {
+      this.onActivity();
+      if (isJsonRpcMessage(message)) {
+        this.onmessage?.(message);
+      }
+    }
   }
 
   async send(message: JSONRPCMessage): Promise<void> {
@@ -143,6 +151,13 @@ export async function startDaemonServer(
         githubToken: options.githubToken,
       });
 
+      schedulePeriodicJobs({
+        store,
+        syncManager,
+        indexer: sharedIndexer,
+        scheduler: sharedScheduler,
+        githubToken: options.githubToken,
+      });
       sharedScheduler.start();
       const seedMgr = sharedSeedManager;
       setImmediate(() => {
@@ -208,7 +223,10 @@ export async function startDaemonServer(
 
       const onHandshakeData = (chunk: Buffer): void => {
         try {
-          for (const message of decoder.push(chunk)) {
+          const frames = decoder.push(chunk);
+          for (let i = 0; i < frames.length; i++) {
+            const message = frames[i];
+            if (message === undefined) continue;
             idle.recordActivity();
             if (!handshaken) {
               if (!isPing(message)) {
@@ -220,6 +238,7 @@ export async function startDaemonServer(
                 idle.recordActivity();
               });
               handshaken = true;
+              const bufferedFrames = frames.slice(i + 1);
               instance =
                 options.createMcpServer?.({
                   store,
@@ -239,10 +258,16 @@ export async function startDaemonServer(
                     : { githubToken: options.githubToken }),
                 });
               serverInstances.add(instance);
-              const transport = new SocketTransport(socket, () => idle.recordActivity());
+              const transport = new SocketTransport(
+                socket,
+                () => idle.recordActivity(),
+                decoder,
+                bufferedFrames,
+              );
               instance.server.connect(transport).catch((error: unknown) => {
                 socket.destroy(error instanceof Error ? error : new Error(String(error)));
               });
+              break;
             }
           }
         } catch (error) {

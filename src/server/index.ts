@@ -1,9 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { setupRateLimiter } from "../devforum/http.js";
-import { DevForumPipeline } from "../devforum/pipeline.js";
 import { initDevForumSearch, searchDevForumStore } from "../devforum/search.js";
-import { FastFlagScraper } from "../fastflags/scraper.js";
 import { FastFlagSearch } from "../fastflags/search.js";
 import { Scheduler } from "../scheduler/index.js";
 import type { SeedManager, SeedSource } from "../scheduler/seed-manager.js";
@@ -24,7 +22,7 @@ import {
 import { parseGithubTokenArgs, resolveGithubToken } from "../utils/github-token.js";
 import { logger } from "../utils/logger.js";
 import { APP_VERSION } from "../utils/version.js";
-import { createSeedManager } from "./seed-wiring.js";
+import { createSeedManager, schedulePeriodicJobs } from "./seed-wiring.js";
 
 // ! AI projection types
 
@@ -333,28 +331,12 @@ export function createServer(options: CreateServerOptions = {}): ServerInstance 
     });
 
   if (ownsScheduler) {
-    scheduler.jobRunner.schedule({
-      name: "fastflags-update",
-      intervalMs: 24 * 60 * 60 * 1000,
-      task: async () => {
-        const scraper = new FastFlagScraper(store, syncManager, sharedIndexer);
-        await scraper.seed(githubToken);
-      },
-    });
-
-    scheduler.jobRunner.schedule({
-      name: "devforum-update",
-      intervalMs: 6 * 60 * 60 * 1000,
-      constraints: (now) => {
-        const utcHour = now.getUTCHours();
-        return utcHour < 14 || utcHour >= 22;
-      },
-      task: async () => {
-        const needsSync = await syncManager.needsSync("devforum", { maxAge: 6 * 60 * 60 * 1000 });
-        if (!needsSync) return;
-        const pipeline = new DevForumPipeline(store, syncManager, sharedIndexer);
-        await pipeline.seed();
-      },
+    schedulePeriodicJobs({
+      store,
+      syncManager,
+      indexer: sharedIndexer,
+      scheduler,
+      githubToken,
     });
   }
 

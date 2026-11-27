@@ -153,7 +153,53 @@ describe("daemon server", () => {
     });
     expect(store.close).toHaveBeenCalledOnce();
   });
+
+  it("preserves pipelined JSON-RPC frames arriving in the same chunk as ping", async () => {
+    const store = new FakeStore();
+    const daemon = await startDaemonServer({
+      port: 0,
+      createStore: () => asStore(store),
+      createMcpServer: createEchoServer(),
+    });
+    const socket = await connect(daemon.port);
+    const decoder = new FrameDecoder();
+
+    const request = { jsonrpc: "2.0", id: 99, method: "tools/list" } as const;
+    socket.write(Buffer.concat([encodeFrame({ type: "ping" }), encodeFrame(request)]));
+
+    const frames = await readFrames(socket, decoder, 2);
+    expect(frames).toEqual([{ type: "pong" }, request]);
+
+    socket.destroy();
+    await daemon.close();
+  });
 });
+
+function readFrames(socket: net.Socket, decoder: FrameDecoder, count: number): Promise<unknown[]> {
+  return new Promise((resolve, reject) => {
+    const received: unknown[] = [];
+    const onData = (chunk: Buffer): void => {
+      try {
+        received.push(...decoder.push(chunk));
+        if (received.length >= count) {
+          socket.off("data", onData);
+          socket.off("error", onError);
+          resolve(received.slice(0, count));
+        }
+      } catch (error) {
+        socket.off("data", onData);
+        socket.off("error", onError);
+        reject(error);
+      }
+    };
+    const onError = (error: Error): void => {
+      socket.off("data", onData);
+      reject(error);
+    };
+    socket.on("data", onData);
+    socket.once("error", onError);
+  });
+}
 
 function readFrame(socket: net.Socket, decoder: FrameDecoder): Promise<unknown> {
   return new Promise((resolve, reject) => {

@@ -103,13 +103,12 @@ export function spawnCurrentDaemon(githubToken?: string): ChildProcess {
     throw new Error("Cannot auto-start daemon without a CLI entrypoint.");
   }
   const args = [...process.execArgv, entry, "--daemon"];
-  if (githubToken !== undefined) {
-    args.push("--github-token", githubToken);
-  }
+  const env =
+    githubToken !== undefined ? { ...process.env, GITHUB_TOKEN: githubToken } : process.env;
   const child = spawn(process.execPath, args, {
     detached: true,
     stdio: "ignore",
-    env: process.env,
+    env,
   });
   child.unref();
   return child;
@@ -185,6 +184,7 @@ class ClientBridge {
   private readonly decoder = new FrameDecoder();
   private stdinBuffer = Buffer.alloc(0);
   private closed = false;
+  private reconnecting: Promise<void> | null = null;
 
   constructor(
     private readonly options: {
@@ -220,6 +220,11 @@ class ClientBridge {
     this.socket.off("error", this.onSocketError);
   }
 
+  private detachStdin(): void {
+    this.options.stdin.off("data", this.onStdinData);
+    this.options.stdin.off("end", this.onStdinEnd);
+  }
+
   private readonly onStdinData = (chunk: Buffer): void => {
     this.stdinBuffer = Buffer.concat([this.stdinBuffer, chunk]);
     while (true) {
@@ -244,6 +249,7 @@ class ClientBridge {
 
   private readonly onStdinEnd = (): void => {
     this.closed = true;
+    this.detachStdin();
     this.socket.end();
   };
 
@@ -267,26 +273,39 @@ class ClientBridge {
     if (!this.closed) void this.reconnectOrFallback();
   };
 
-  private async reconnectOrFallback(): Promise<void> {
-    if (this.closed) return;
-    this.detachSocket();
-    const socket = await pollForReadySocket({
-      connect: this.options.connect,
-      retryMs: this.options.retryMs,
-      now: this.options.now,
-      sleep: this.options.sleep,
+  private reconnectOrFallback(): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    if (this.reconnecting !== null) return this.reconnecting;
+
+    this.reconnecting = (async () => {
+      this.detachSocket();
+      const socket = await pollForReadySocket({
+        connect: this.options.connect,
+        retryMs: this.options.retryMs,
+        now: this.options.now,
+        sleep: this.options.sleep,
+      });
+      if (this.closed) {
+        socket?.destroy();
+        return;
+      }
+      if (socket === null) {
+        this.closed = true;
+        this.detachStdin();
+        this.options.stderr.write(
+          "rodocsmcp daemon connection lost; falling back to isolated stdio mode.\n",
+        );
+        await this.options.fallback();
+        return;
+      }
+      this.socket = socket;
+      this.decoder.reset();
+      this.attachSocket();
+    })().finally(() => {
+      this.reconnecting = null;
     });
-    if (socket === null) {
-      this.closed = true;
-      this.options.stderr.write(
-        "rodocsmcp daemon connection lost; falling back to isolated stdio mode.\n",
-      );
-      await this.options.fallback();
-      return;
-    }
-    this.socket = socket;
-    this.decoder.reset();
-    this.attachSocket();
+
+    return this.reconnecting;
   }
 }
 

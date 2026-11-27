@@ -34,3 +34,31 @@ export function createSeedManager(ctx: SeedWiringContext): SeedManager {
     }),
   });
 }
+
+export function schedulePeriodicJobs(ctx: SeedWiringContext): void {
+  ctx.scheduler.jobRunner.schedule({
+    name: "fastflags-update",
+    intervalMs: 24 * 60 * 60 * 1000,
+    task: async () => {
+      const scraper = new FastFlagScraper(ctx.store, ctx.syncManager, ctx.indexer);
+      await scraper.seed(ctx.githubToken);
+    },
+  });
+
+  ctx.scheduler.jobRunner.schedule({
+    name: "devforum-update",
+    intervalMs: 6 * 60 * 60 * 1000,
+    constraints: (now) => {
+      const utcHour = now.getUTCHours();
+      return utcHour < 14 || utcHour >= 22;
+    },
+    task: async () => {
+      const needsSync = await ctx.syncManager.needsSync("devforum", {
+        maxAge: 6 * 60 * 60 * 1000,
+      });
+      if (!needsSync) return;
+      const pipeline = new DevForumPipeline(ctx.store, ctx.syncManager, ctx.indexer);
+      await pipeline.seed();
+    },
+  });
+}

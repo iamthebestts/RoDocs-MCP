@@ -1,7 +1,17 @@
 import net, { createServer } from "node:net";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import { pollForReadySocket, runDaemonClient } from "../daemon-client.js";
+
+const childProcessMock = vi.hoisted(() => ({
+  spawn: vi.fn(() => ({ unref: vi.fn() })),
+}));
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return { ...actual, spawn: childProcessMock.spawn };
+});
+
+import { pollForReadySocket, runDaemonClient, spawnCurrentDaemon } from "../daemon-client.js";
 import type { DaemonLock } from "../daemon-lock.js";
 import { encodeFrame, FrameDecoder, isPing, isPong } from "../daemon-protocol.js";
 
@@ -339,5 +349,62 @@ describe("daemon client", () => {
     await vi.waitFor(() => {
       expect(fallback).toHaveBeenCalledOnce();
     });
+  });
+
+  it("serializes concurrent reconnects and detaches stdin before fallback", async () => {
+    const socket = new PassThrough() as unknown as net.Socket;
+    Object.defineProperty(socket, "destroyed", { value: true });
+    socket.write = vi.fn(() => true) as unknown as net.Socket["write"];
+    socket.end = vi.fn() as unknown as net.Socket["end"];
+    const fallback = vi.fn(async () => {});
+    const stdin = new PassThrough();
+    let now = 0;
+    let firstConnect = true;
+
+    await runDaemonClient({
+      fallback,
+      connect: async () => {
+        if (firstConnect) {
+          firstConnect = false;
+          return socket;
+        }
+        const error = new Error("refused") as NodeJS.ErrnoException;
+        error.code = "ECONNREFUSED";
+        throw error;
+      },
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
+      retryMs: 100,
+      stdin,
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+    });
+
+    // Trigger both write failure and socket close concurrently
+    stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })}\n`);
+    socket.emit("close");
+
+    await vi.waitFor(() => {
+      expect(fallback).toHaveBeenCalledOnce();
+    });
+    expect(stdin.listenerCount("data")).toBe(0);
+    expect(stdin.listenerCount("end")).toBe(0);
+  });
+
+  it("passes githubToken via env.GITHUB_TOKEN instead of CLI argv in spawnCurrentDaemon", () => {
+    childProcessMock.spawn.mockClear();
+    spawnCurrentDaemon("secret-token-123");
+
+    expect(childProcessMock.spawn).toHaveBeenCalledOnce();
+    const call = childProcessMock.spawn.mock.calls[0] as unknown as [
+      string,
+      string[],
+      { env: Record<string, string | undefined> },
+    ];
+    expect(call[1]).not.toContain("--github-token");
+    expect(call[1]).not.toContain("secret-token-123");
+    expect(call[2].env.GITHUB_TOKEN).toBe("secret-token-123");
   });
 });
