@@ -164,6 +164,22 @@ describe("FastFlagSearch", () => {
       expect(results.some((f) => f.name === "FFlagWindows")).toBe(false);
     });
 
+    it("filters by platform case-insensitively", async () => {
+      const store = asStore(
+        new MockStore([
+          makeFlag({ name: "FFlagIos", platforms: ["ios", "mobile"] }),
+          makeFlag({ name: "FFlagWindows", platforms: ["windows"] }),
+        ]),
+      );
+      const searcher = new FastFlagSearch(store);
+
+      const windows = await searcher.search({ platform: "Windows" });
+      const ios = await searcher.search({ platform: "iOS" });
+
+      expect(windows.map((f) => f.name)).toEqual(["FFlagWindows"]);
+      expect(ios.map((f) => f.name)).toEqual(["FFlagIos"]);
+    });
+
     it("respects limit", async () => {
       const flags = Array.from({ length: 10 }, (_, i) =>
         makeFlag({ name: `FFlagItem${i}`, kind: "FFlag" }),

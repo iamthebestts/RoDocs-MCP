@@ -92,8 +92,8 @@ export class FastFlagSearch {
       if (options.kind) flags = flags.filter((f) => f.kind === options.kind);
       if (options.behavior) flags = flags.filter((f) => f.behavior === options.behavior);
       if (options.platform) {
-        const platform = options.platform;
-        flags = flags.filter((f) => f.platforms.includes(platform));
+        const platform = options.platform.toLowerCase();
+        flags = flags.filter((f) => f.platforms.some((p) => p.toLowerCase() === platform));
       }
 
       if (options.query) {

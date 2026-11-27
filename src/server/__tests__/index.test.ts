@@ -774,4 +774,100 @@ describe("server", () => {
     })) as { content: Array<{ text: string }> };
     expect(JSON.parse(guideRes.content[0]?.text ?? "[]")).toHaveLength(1);
   });
+
+  it("passes hybrid: true from roblox_search and scales find_api_name confidence", async () => {
+    serverState.robloxSearch.mockResolvedValue({
+      query: "frame loop",
+      source: "all",
+      limit: 5,
+      results: { docs: [], guides: [], fastflags: [], devforum: [] },
+      searchMode: "hybrid",
+    });
+    serverState.search.mockResolvedValueOnce([{ type: "api", name: "RunService", score: 5 }]);
+
+    const { createServer } = await loadServer();
+    const result = createServer({ autoStartScheduler: false }) as unknown as ServerInstance;
+    const server = result.server as unknown as MockServer;
+
+    await server.tools.get("roblox_search")?.handler({
+      query: "frame loop",
+      source: "all",
+      limit: 5,
+      hybrid: true,
+    });
+    expect(serverState.robloxSearch).toHaveBeenCalledWith(expect.anything(), {
+      query: "frame loop",
+      source: "all",
+      limit: 5,
+      githubToken: undefined,
+      hybrid: true,
+    });
+
+    const findRes = (await server.tools.get("find_api_name")?.handler({ query: "runloop" })) as {
+      content: Array<{ text: string }>;
+    };
+    const findPayload = JSON.parse(findRes.content[0]?.text ?? "{}") as { confidence: number };
+    expect(findPayload.confidence).toBeLessThan(1);
+    expect(findPayload.confidence).toBeCloseTo(0.2, 2);
+  });
+
+  it("returns structured errors on get_guide, get_code_samples, get_api_changelog, and compare_api_members", async () => {
+    serverState.fetchGuide.mockResolvedValueOnce(null);
+    serverState.scrapeTopic.mockRejectedValue(new Error("Missing topic"));
+    serverState.search.mockResolvedValue([{ type: "api", name: "TweenService", score: 50 }]);
+    serverState.scrapeMany.mockResolvedValueOnce([
+      { ok: true, topic: "TweenService", entry: createEntry("TweenService") },
+      { ok: false, topic: "Missing", error: "not found" },
+    ]);
+
+    const { createServer } = await loadServer();
+    const result = createServer({ autoStartScheduler: false }) as unknown as ServerInstance;
+    const server = result.server as unknown as MockServer;
+
+    const guideErr = (await server.tools.get("get_guide")?.handler({ path: "missing.md" })) as {
+      isError?: boolean;
+      content: Array<{ text: string }>;
+    };
+    expect(guideErr.isError).toBe(true);
+    expect(JSON.parse(guideErr.content[0]?.text ?? "{}")).toMatchObject({
+      error: "Guide not found at path: missing.md",
+      path: "missing.md",
+    });
+
+    const samplesErr = (await server.tools
+      .get("get_code_samples")
+      ?.handler({ topic: "TweenServ" })) as {
+      isError?: boolean;
+      content: Array<{ text: string }>;
+    };
+    expect(samplesErr.isError).toBe(true);
+    expect(JSON.parse(samplesErr.content[0]?.text ?? "{}")).toMatchObject({
+      error: "Missing topic",
+      suggestions: ["TweenService"],
+    });
+
+    const changelogErr = (await server.tools
+      .get("get_api_changelog")
+      ?.handler({ topic: "TweenServ" })) as {
+      isError?: boolean;
+      content: Array<{ text: string }>;
+    };
+    expect(changelogErr.isError).toBe(true);
+    expect(JSON.parse(changelogErr.content[0]?.text ?? "{}")).toMatchObject({
+      error: "Missing topic",
+      suggestions: ["TweenService"],
+    });
+
+    const compareErr = (await server.tools
+      .get("compare_api_members")
+      ?.handler({ topics: ["TweenService", "Missing"] })) as {
+      isError?: boolean;
+      content: Array<{ text: string }>;
+    };
+    expect(compareErr.isError).toBe(true);
+    expect(JSON.parse(compareErr.content[0]?.text ?? "{}")).toMatchObject({
+      error: "At least 2 valid topics are required to compare members.",
+      errors: [{ topic: "Missing", error: "not found" }],
+    });
+  });
 });

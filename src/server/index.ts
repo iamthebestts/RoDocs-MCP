@@ -249,6 +249,36 @@ function warmingMetadata(seedManager: SeedManager, source: SeedSource) {
   };
 }
 
+function computeApiConfidence(score: number): number {
+  if (score >= 100) return 1;
+  if (score >= 20) return Math.min(0.95, Number((0.65 + (score - 20) / 100).toFixed(2)));
+  return Number(Math.max(0.1, Math.min(0.65, score / 25)).toFixed(2));
+}
+
+async function topicNotFoundError(topic: string, error: unknown, githubToken?: string) {
+  const message = error instanceof Error ? error.message : String(error);
+  const suggestions = await search(topic, { types: ["api"], limit: 3 }, githubToken).catch(
+    () => [],
+  );
+  return {
+    isError: true,
+    content: [
+      {
+        type: "text" as const,
+        text: JSON.stringify(
+          {
+            error: message,
+            topic,
+            ...(suggestions.length > 0 ? { suggestions: suggestions.map((s) => s.name) } : {}),
+          },
+          null,
+          2,
+        ),
+      },
+    ],
+  };
+}
+
 function resolveServerGithubToken(options: CreateServerOptions): string | undefined {
   if (options.githubToken !== undefined) {
     return resolveGithubToken(options.githubToken);
@@ -395,29 +425,7 @@ export function createServer(options: CreateServerOptions = {}): ServerInstance 
           ],
         };
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        const suggestions = await search(topic, { types: ["api"], limit: 3 }, githubToken).catch(
-          () => [],
-        );
-        return {
-          isError: true,
-          content: [
-            {
-              type: "text" as const,
-              text: JSON.stringify(
-                {
-                  error: message,
-                  topic,
-                  ...(suggestions.length > 0
-                    ? { suggestions: suggestions.map((s) => s.name) }
-                    : {}),
-                },
-                null,
-                2,
-              ),
-            },
-          ],
-        };
+        return topicNotFoundError(topic, error, githubToken);
       }
     },
   );
@@ -547,13 +555,12 @@ export function createServer(options: CreateServerOptions = {}): ServerInstance 
       seedManager.prioritize("docs");
       const results = await search(query, { types: ["api"], limit: 5 }, githubToken);
       const top = results[0];
-      const maxScore = top?.score ?? 1;
       const payload =
         top !== undefined
           ? {
               found: true,
               match: top.name,
-              confidence: Math.min(1, top.score / Math.max(maxScore, 1)),
+              confidence: computeApiConfidence(top.score),
               candidates: results.slice(1).map((r) => ({
                 name: r.name,
                 score: r.score,
@@ -640,9 +647,15 @@ export function createServer(options: CreateServerOptions = {}): ServerInstance 
           .optional()
           .default(10)
           .describe("Maximum results per selected source. Default: 10."),
+        hybrid: z
+          .boolean()
+          .optional()
+          .describe(
+            "When true, combines BM25 with sqlite-vec semantic search via RRF. Default: false.",
+          ),
       },
     },
-    async ({ query, source, limit }) => {
+    async ({ query, source, limit, hybrid }) => {
       scheduler.recordActivity();
       for (const requestedSource of searchSources(source)) {
         seedManager.prioritize(requestedSource);
@@ -652,6 +665,7 @@ export function createServer(options: CreateServerOptions = {}): ServerInstance 
         source,
         limit,
         githubToken,
+        ...(hybrid === true ? { hybrid: true } : {}),
       });
       const warmingSources = searchSources(source).filter((requestedSource) => {
         const values = result.results[requestedSource];
@@ -825,21 +839,42 @@ export function createServer(options: CreateServerOptions = {}): ServerInstance 
     },
     async ({ path }) => {
       scheduler.recordActivity();
-      const result = await fetchGuide(path, githubToken);
-      if (!result) {
+      try {
+        const result = await fetchGuide(path, githubToken);
+        if (!result) {
+          return {
+            isError: true,
+            content: [
+              {
+                type: "text" as const,
+                text: JSON.stringify({ error: `Guide not found at path: ${path}`, path }, null, 2),
+              },
+            ],
+          };
+        }
         return {
-          content: [],
+          content: [
+            {
+              type: "text" as const,
+              text: result.markdown,
+            },
+          ],
+        };
+      } catch (error) {
+        return {
           isError: true,
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify(
+                { error: error instanceof Error ? error.message : String(error), path },
+                null,
+                2,
+              ),
+            },
+          ],
         };
       }
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: result.markdown,
-          },
-        ],
-      };
     },
   );
 
@@ -913,15 +948,19 @@ export function createServer(options: CreateServerOptions = {}): ServerInstance 
     },
     async ({ topic }) => {
       scheduler.recordActivity();
-      const result = await scrapeTopic(topic, githubToken);
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: JSON.stringify(result.entry.class.codeSamples, null, 2),
-          },
-        ],
-      };
+      try {
+        const result = await scrapeTopic(topic, githubToken);
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify(result.entry.class.codeSamples, null, 2),
+            },
+          ],
+        };
+      } catch (error) {
+        return topicNotFoundError(topic, error, githubToken);
+      }
     },
   );
 
@@ -946,8 +985,12 @@ export function createServer(options: CreateServerOptions = {}): ServerInstance 
       const results = await scrapeMany(topics, githubToken);
 
       const memberSets = new Map<string, Set<string>>();
+      const errors: Array<{ topic: string; error: string }> = [];
       for (const result of results) {
-        if (!result.ok) continue;
+        if (!result.ok) {
+          errors.push({ topic: result.topic, error: result.error });
+          continue;
+        }
         const names = new Set<string>();
         for (const key of MEMBER_KEYS) {
           for (const m of result.entry.class.ownMembers[key]) {
@@ -955,6 +998,26 @@ export function createServer(options: CreateServerOptions = {}): ServerInstance 
           }
         }
         memberSets.set(result.topic, names);
+      }
+
+      if (memberSets.size < 2) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify(
+                {
+                  error: "At least 2 valid topics are required to compare members.",
+                  topics,
+                  errors,
+                },
+                null,
+                2,
+              ),
+            },
+          ],
+        };
       }
 
       const allTopics = [...memberSets.keys()];
@@ -980,7 +1043,11 @@ export function createServer(options: CreateServerOptions = {}): ServerInstance 
         content: [
           {
             type: "text" as const,
-            text: JSON.stringify({ topics, shared, unique }, null, 2),
+            text: JSON.stringify(
+              { topics, shared, unique, ...(errors.length > 0 ? { errors } : {}) },
+              null,
+              2,
+            ),
           },
         ],
       };
@@ -1001,32 +1068,16 @@ export function createServer(options: CreateServerOptions = {}): ServerInstance 
     },
     async ({ topic }) => {
       scheduler.recordActivity();
-      const result = await scrapeTopic(topic, githubToken);
-      const cl = result.entry.class;
+      try {
+        const result = await scrapeTopic(topic, githubToken);
+        const cl = result.entry.class;
 
-      const deprecated: Array<{ name: string; kind: string; message: string }> = [];
-      const notable: Array<{ name: string; kind: string; tags: string[] }> = [];
+        const deprecated: Array<{ name: string; kind: string; message: string }> = [];
+        const notable: Array<{ name: string; kind: string; tags: string[] }> = [];
 
-      for (const key of MEMBER_KEYS) {
-        const kindLabel = KIND_LABELS[key];
-        for (const m of cl.ownMembers[key]) {
-          if (m.isDeprecated) {
-            deprecated.push({
-              name: m.name,
-              kind: kindLabel,
-              message: m.deprecationMessage,
-            });
-          }
-          const notableTags = m.tags.filter((t) => NOTABLE_TAGS.has(t));
-          if (notableTags.length > 0)
-            notable.push({ name: m.name, kind: kindLabel, tags: notableTags });
-        }
-      }
-
-      for (const group of result.entry.inheritedMembers) {
         for (const key of MEMBER_KEYS) {
           const kindLabel = KIND_LABELS[key];
-          for (const m of group[key]) {
+          for (const m of cl.ownMembers[key]) {
             if (m.isDeprecated) {
               deprecated.push({
                 name: m.name,
@@ -1039,28 +1090,48 @@ export function createServer(options: CreateServerOptions = {}): ServerInstance 
               notable.push({ name: m.name, kind: kindLabel, tags: notableTags });
           }
         }
+
+        for (const group of result.entry.inheritedMembers) {
+          for (const key of MEMBER_KEYS) {
+            const kindLabel = KIND_LABELS[key];
+            for (const m of group[key]) {
+              if (m.isDeprecated) {
+                deprecated.push({
+                  name: m.name,
+                  kind: kindLabel,
+                  message: m.deprecationMessage,
+                });
+              }
+              const notableTags = m.tags.filter((t) => NOTABLE_TAGS.has(t));
+              if (notableTags.length > 0)
+                notable.push({ name: m.name, kind: kindLabel, tags: notableTags });
+            }
+          }
+        }
+
+        const classDeprecated = cl.deprecationMessage.length > 0 || cl.tags.includes("Deprecated");
+
+        const payload: {
+          topic: string;
+          classDeprecated: boolean;
+          classDeprecationMessage?: string;
+          deprecated: Array<{ name: string; kind: string; message: string }>;
+          notable: Array<{ name: string; kind: string; tags: string[] }>;
+        } = { topic, classDeprecated, deprecated, notable };
+
+        if (cl.deprecationMessage) payload.classDeprecationMessage = cl.deprecationMessage;
+
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify(payload, null, 2),
+            },
+          ],
+        };
+      } catch (error) {
+        return topicNotFoundError(topic, error, githubToken);
       }
-
-      const classDeprecated = cl.deprecationMessage.length > 0 || cl.tags.includes("Deprecated");
-
-      const payload: {
-        topic: string;
-        classDeprecated: boolean;
-        classDeprecationMessage?: string;
-        deprecated: Array<{ name: string; kind: string; message: string }>;
-        notable: Array<{ name: string; kind: string; tags: string[] }>;
-      } = { topic, classDeprecated, deprecated, notable };
-
-      if (cl.deprecationMessage) payload.classDeprecationMessage = cl.deprecationMessage;
-
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: JSON.stringify(payload, null, 2),
-          },
-        ],
-      };
     },
   );
 
