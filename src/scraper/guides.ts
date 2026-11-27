@@ -2,6 +2,7 @@ import axios from "axios";
 import { resolveLuauSynonyms } from "../search/aliases.js";
 import { buildGithubHeaders } from "../utils/github-token.js";
 import { logger } from "../utils/logger.js";
+import { APP_VERSION } from "../utils/version.js";
 import { MemoryCache } from "./cache.js";
 
 export interface GuideMetadata {
@@ -37,7 +38,7 @@ const GUIDE_TTL_MS = 10 * 60 * 1000;
 const http = axios.create({
   timeout: 20_000,
   headers: {
-    "User-Agent": "rodocsmcp/1.0.0",
+    "User-Agent": `rodocsmcp/${APP_VERSION}`,
     Accept: "application/json, text/plain",
   },
 });
@@ -120,7 +121,8 @@ export async function searchGuides(query: string, githubToken?: string): Promise
     const haystack = `${entry.path} ${entry.title} ${entry.description}`.toLowerCase();
 
     const score = tokens.reduce((acc, token) => {
-      const matches = haystack.match(new RegExp(token, "g"));
+      const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const matches = haystack.match(new RegExp(escaped, "g"));
       return acc + (matches?.length ?? 0);
     }, 0);
 

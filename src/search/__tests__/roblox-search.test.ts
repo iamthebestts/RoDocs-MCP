@@ -264,6 +264,26 @@ describe("robloxSearch", () => {
     expect(result.results.guides[0]?.isDuplicate).toBe(true);
   });
 
+  it("does not emit empty-store setup messages when records exist but query has no matches", async () => {
+    const store = asStore(
+      new MemoryStore(
+        new Map<string, unknown>([
+          ["fastflags:FFlagOther", flag("FFlagOther")],
+          ["devforum:102", devForumRecord(102, "Remote events", "Networking guide")],
+        ]),
+      ),
+    );
+    const result = await robloxSearch(store, {
+      query: "QuantumUnmatchedTerm",
+      source: "all",
+      limit: 10,
+    });
+
+    expect(result.results.fastflags).toEqual([]);
+    expect(result.results.devforum).toEqual([]);
+    expect(result.messages).toBeUndefined();
+  });
+
   it("does not expose searchMode when hybrid is not set (default behavior unchanged)", async () => {
     searchState.searchApisLocal.mockResolvedValue([]);
     searchState.searchGuidesLocal.mockResolvedValue([]);

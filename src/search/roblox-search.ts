@@ -57,6 +57,15 @@ export interface RobloxSearchResult {
     devforum: readonly DevForumSearchResult[];
   };
   messages?: string[] | undefined;
+  searchMode?: "hybrid" | "bm25" | undefined;
+}
+
+async function hasLocalRecords(store: IKeyValueStore, prefix: string): Promise<boolean> {
+  if (typeof store.countByPrefix === "function") {
+    return (await store.countByPrefix(prefix)) > 0;
+  }
+  const keys = await store.keys();
+  return keys.some((key) => key.startsWith(prefix));
 }
 
 const DEFAULT_LIMIT = 10;
@@ -213,7 +222,7 @@ export async function robloxSearch(
         devforum: deduped.devforum ?? [],
       },
       searchMode: hybridResult.searchMode,
-    } as RobloxSearchResult & { searchMode: string };
+    };
   }
 
   const messages: string[] = [];
@@ -230,10 +239,18 @@ export async function robloxSearch(
   ]);
 
   const fastflags = rawFastflags.map(projectFastFlag);
-  if (shouldSearch(source, "fastflags") && fastflags.length === 0) {
+  if (
+    shouldSearch(source, "fastflags") &&
+    fastflags.length === 0 &&
+    !(await hasLocalRecords(store, "fastflags:"))
+  ) {
     messages.push("No local FastFlags found. Seed FastFlags before searching this source.");
   }
-  if (shouldSearch(source, "devforum") && devforum.length === 0) {
+  if (
+    shouldSearch(source, "devforum") &&
+    devforum.length === 0 &&
+    !(await hasLocalRecords(store, "devforum:"))
+  ) {
     messages.push("No local DevForum records found. Seed DevForum before searching this source.");
   }
 

@@ -1,5 +1,6 @@
 import axios from "axios";
 import { buildGithubHeaders } from "../utils/github-token.js";
+import { APP_VERSION } from "../utils/version.js";
 
 interface TreeEntry {
   path?: string;
@@ -16,7 +17,7 @@ const TREE_URL = "https://api.github.com/repos/Roblox/creator-docs/git/trees/mai
 const http = axios.create({
   timeout: 20_000,
   headers: {
-    "User-Agent": "rodocsmcp/1.0.0",
+    "User-Agent": `rodocsmcp/${APP_VERSION}`,
     Accept: "application/json",
   },
 });

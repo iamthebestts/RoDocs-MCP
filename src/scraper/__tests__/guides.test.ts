@@ -188,4 +188,18 @@ Body`,
       },
     );
   });
+
+  it("searchGuides escapes regex metacharacters in queries", async () => {
+    axiosState.get.mockResolvedValue(tree([{ path: "content/en-us/scripting/vector3.md" }]));
+
+    const { searchGuides } = await loadGuides();
+    await expect(searchGuides("C++ vector3 [test]")).resolves.toEqual([
+      {
+        path: "scripting/vector3.md",
+        title: "",
+        description: "",
+        category: "scripting",
+      },
+    ]);
+  });
 });

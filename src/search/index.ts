@@ -273,7 +273,7 @@ export async function searchApis(
       ...applyQueryExpansion(apiBM25, query, limit, (r) => projectApiResult(r.id, r.score)),
     ]).filter((r) => r.score >= API_SCORE_THRESHOLD);
 
-    if (results.length > 0) return results;
+    if (results.length > 0) return results.slice(0, limit);
 
     const prefixMatches = findPrefixApiNames(query, limit);
     if (prefixMatches.length > 0) {
@@ -299,12 +299,18 @@ export async function searchApisLocal(query: string, limit = 10): Promise<readon
   hydrateApiCategoriesFromBM25();
 
   const exact = findExactApiName(query);
-  return uniqueByName([
+  const results = uniqueByName([
     ...(exact !== undefined ? [projectApiResult(exact, 100)] : []),
     ...applyQueryExpansion(apiBM25, query, limit, (r) => projectApiResult(r.id, r.score)),
   ])
     .filter((r) => r.score >= API_SCORE_THRESHOLD)
     .slice(0, limit);
+
+  if (results.length > 0) return results;
+
+  return findPrefixApiNames(query, limit).map((name, i) =>
+    projectApiResult(name, Math.max(API_SCORE_THRESHOLD, 20 - i)),
+  );
 }
 
 export async function searchGuides(

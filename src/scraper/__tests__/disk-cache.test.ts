@@ -44,16 +44,23 @@ function cachePath(topic: string): string {
 
 describe("DiskCache", () => {
   let captured: LogEvent[];
+  const originalCacheDir = process.env.RODOCS_CACHE_DIR;
 
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+    delete process.env.RODOCS_CACHE_DIR;
     captured = [];
     _setLogEventSinkForTesting((e) => captured.push(e));
   });
 
   afterEach(() => {
+    if (originalCacheDir === undefined) {
+      delete process.env.RODOCS_CACHE_DIR;
+    } else {
+      process.env.RODOCS_CACHE_DIR = originalCacheDir;
+    }
     _setLogEventSinkForTesting(null);
     vi.useRealTimers();
   });
@@ -124,6 +131,26 @@ describe("DiskCache", () => {
     await expect(
       cache.set("DataStoreService", { name: "DataStoreService" }),
     ).resolves.toBeUndefined();
+  });
+
+  it("respects RODOCS_CACHE_DIR environment override", async () => {
+    const customDir = "D:/custom-rodocs-cache";
+    process.env.RODOCS_CACHE_DIR = customDir;
+    const cache = new DiskCache<{ name: string }>();
+    const key = createHash("sha256").update("Actor:engine-hash").digest("hex");
+    const expectedPath = join(customDir, `${key}.json`);
+
+    fsState.mkdir.mockResolvedValue(undefined);
+    fsState.writeFile.mockResolvedValue(undefined);
+    await cache.set("Actor", { name: "Actor" });
+    expect(fsState.mkdir).toHaveBeenCalledWith(customDir, { recursive: true });
+    expect(fsState.writeFile).toHaveBeenCalledWith(expectedPath, expect.any(String), "utf-8");
+
+    fsState.readFile.mockResolvedValue(
+      JSON.stringify({ value: { name: "Actor" }, expiresAt: Date.now() + 1000 }),
+    );
+    await expect(cache.get("Actor")).resolves.toEqual({ name: "Actor" });
+    expect(fsState.readFile).toHaveBeenCalledWith(expectedPath, "utf-8");
   });
 
   describe("observability", () => {

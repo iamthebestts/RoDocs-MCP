@@ -610,5 +610,17 @@ describe("searchGuides (direct)", () => {
       const results = await searchApis("tweenserv", 5);
       expect(results[0]?.name).toBe("TweenService");
     });
+
+    it("resolves partial API prefixes in searchApisLocal", async () => {
+      await ensureApiIndex();
+      const results = await searchApisLocal("tweenserv", 5);
+      expect(results[0]?.name).toBe("TweenService");
+    });
+
+    it("caps searchApis results to limit even with exact match", async () => {
+      const results = await searchApis("TweenService", 1);
+      expect(results).toHaveLength(1);
+      expect(results[0]?.name).toBe("TweenService");
+    });
   });
 });

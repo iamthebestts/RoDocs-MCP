@@ -1,4 +1,8 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SqliteStore } from "../../store/sqlite-store.js";
 import { reciprocalRankFusion } from "../hybrid.js";
 
 describe("reciprocalRankFusion()", () => {
@@ -182,5 +186,66 @@ describe("hybridSearch()", () => {
     expect(result.searchMode).toBe("hybrid");
     expect(mockEmbed).toHaveBeenCalledWith(["frame loop"], { mode: "query" });
     expect(result.results.map((r) => r.name)).toContain("RunService");
+  });
+
+  it("uses exact source = ? for filtered searches and omits source filter for all", async () => {
+    const vec = new Float32Array(384).fill(0.1);
+    mockEmbed.mockResolvedValue([vec]);
+
+    const docsDb = makeDbMock([{ id: "RunService", distance: 0.02 }]);
+    await hybridSearch(makeStoreWithDb(docsDb), "frame loop", "docs", 5);
+    const docsSql = docsDb.prepare.mock.calls.map((c) => String(c[0]));
+    expect(docsSql.some((s) => s.includes("source = ?") && !s.includes("LIKE"))).toBe(true);
+
+    const allDb = makeDbMock([{ id: "RunService", distance: 0.02 }]);
+    await hybridSearch(makeStoreWithDb(allDb), "frame loop", "all", 5);
+    const allSql = allDb.prepare.mock.calls.map((c) => String(c[0]));
+    expect(allSql.some((s) => s.includes("WHERE embedding MATCH ? LIMIT ?"))).toBe(true);
+    expect(allSql.some((s) => s.includes("LIKE"))).toBe(false);
+  });
+
+  it("executes real sqlite-vec KNN queries for both filtered and all sources", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rodocs-hybrid-vec-"));
+    const store = new SqliteStore({ cacheDir: dir });
+    await store.open();
+
+    try {
+      // Empty vec_items short-circuits before loading ONNX model
+      const emptyRes = await hybridSearch(store, "frame loop", "docs", 5);
+      expect(emptyRes.searchMode).toBe("bm25");
+      expect(mockEmbed).not.toHaveBeenCalled();
+
+      const db = store.getDb();
+      const targetVec = new Float32Array(384).fill(0);
+      targetVec[0] = 1;
+      const otherVec = new Float32Array(384).fill(0);
+      otherVec[1] = 1;
+
+      db.prepare("INSERT INTO vec_items (id, source, embedding) VALUES (?, ?, ?)").run(
+        "RunService",
+        "docs",
+        targetVec,
+      );
+      db.prepare("INSERT INTO vec_items (id, source, embedding) VALUES (?, ?, ?)").run(
+        "scripting/data/data-stores.md",
+        "guides",
+        otherVec,
+      );
+
+      mockEmbed.mockResolvedValue([targetVec]);
+
+      const docsRes = await hybridSearch(store, "frame loop", "docs", 5);
+      expect(docsRes.searchMode).toBe("hybrid");
+      expect(docsRes.results.map((r) => r.name)).toContain("RunService");
+      expect(docsRes.results.map((r) => r.name)).not.toContain("scripting/data/data-stores.md");
+
+      const allRes = await hybridSearch(store, "frame loop", "all", 5);
+      expect(allRes.searchMode).toBe("hybrid");
+      expect(allRes.results.map((r) => r.name)).toContain("RunService");
+      expect(allRes.results.map((r) => r.name)).toContain("scripting/data/data-stores.md");
+    } finally {
+      await store.close();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

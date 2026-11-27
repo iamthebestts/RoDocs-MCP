@@ -154,6 +154,20 @@ async function hydrateVectorOnlyHit(
   };
 }
 
+function interleaveRoundRobin(groups: readonly SearchResult[][]): SearchResult[] {
+  const interleaved: SearchResult[] = [];
+  const maxLen = groups.reduce((max, group) => Math.max(max, group.length), 0);
+  for (let i = 0; i < maxLen; i++) {
+    for (const group of groups) {
+      const item = group[i];
+      if (item !== undefined) {
+        interleaved.push(item);
+      }
+    }
+  }
+  return interleaved;
+}
+
 export async function hybridSearch(
   store: IKeyValueStore,
   query: string,
@@ -218,7 +232,7 @@ export async function hybridSearch(
   }
 
   const perSourceResults = await Promise.all(tasks);
-  const bm25Candidates = perSourceResults.flat().sort((a, b) => b.score - a.score);
+  const bm25Candidates = interleaveRoundRobin(perSourceResults);
 
   const bm25Ranked = bm25Candidates.map((r, i) => ({
     id: r.name,
@@ -231,28 +245,57 @@ export async function hybridSearch(
   let usedHybrid = false;
 
   try {
-    const queryVec = await embed([query], { mode: "query" });
-    const qv = queryVec[0];
-    if (qv && hasGetDb(store)) {
+    if (hasGetDb(store)) {
       const db = store.getDb();
-      const rows = db
-        .prepare<[Uint8Array, string, number], { id: string; source?: string; distance: number }>(
-          `SELECT id, source, distance FROM vec_items
-           WHERE embedding MATCH ? AND source LIKE ? LIMIT ?`,
-        )
-        .all(
-          Buffer.from(qv.buffer, qv.byteOffset, qv.byteLength),
-          source === "all" ? "%" : source,
-          limit,
+      let hasVectors = true;
+      if (source === "all") {
+        const countStmt = db.prepare<[], { count: number }>(
+          "SELECT COUNT(*) AS count FROM vec_items",
         );
-
-      vecRanked = rows.map((row, i) => {
-        if (typeof row.source === "string") {
-          vecSourceById.set(row.id, row.source);
+        if (typeof (countStmt as { get?: unknown }).get === "function") {
+          hasVectors = (countStmt.get()?.count ?? 0) > 0;
         }
-        return { id: row.id, vecRank: i + 1 };
-      });
-      usedHybrid = true;
+      } else {
+        const countStmt = db.prepare<[string], { count: number }>(
+          "SELECT COUNT(*) AS count FROM vec_items WHERE source = ?",
+        );
+        if (typeof (countStmt as { get?: unknown }).get === "function") {
+          hasVectors = (countStmt.get(source)?.count ?? 0) > 0;
+        }
+      }
+
+      if (hasVectors) {
+        const queryVec = await embed([query], { mode: "query" });
+        const qv = queryVec[0];
+        if (qv) {
+          const queryBuffer = Buffer.from(qv.buffer, qv.byteOffset, qv.byteLength);
+          const rows =
+            source === "all"
+              ? db
+                  .prepare<[Uint8Array, number], { id: string; source?: string; distance: number }>(
+                    `SELECT id, source, distance FROM vec_items
+                     WHERE embedding MATCH ? LIMIT ?`,
+                  )
+                  .all(queryBuffer, limit)
+              : db
+                  .prepare<
+                    [Uint8Array, string, number],
+                    { id: string; source?: string; distance: number }
+                  >(
+                    `SELECT id, source, distance FROM vec_items
+                     WHERE embedding MATCH ? AND source = ? LIMIT ?`,
+                  )
+                  .all(queryBuffer, source, limit);
+
+          vecRanked = rows.map((row, i) => {
+            if (typeof row.source === "string") {
+              vecSourceById.set(row.id, row.source);
+            }
+            return { id: row.id, vecRank: i + 1 };
+          });
+          usedHybrid = rows.length > 0;
+        }
+      }
     }
   } catch (err) {
     logger.debug(

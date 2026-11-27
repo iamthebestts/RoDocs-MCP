@@ -5,8 +5,11 @@ import { join } from "node:path";
 import { observe, startTimer } from "../utils/logger.js";
 import { getEngineVersionHash } from "./fetch.js";
 
-const CACHE_DIR = join(homedir(), ".cache", "rodocsmcp");
 const TTL_MS = 24 * 60 * 60 * 1000;
+
+function resolveCacheDir(): string {
+  return process.env.RODOCS_CACHE_DIR ?? join(homedir(), ".cache", "rodocsmcp");
+}
 
 interface DiskEntry<T> {
   value: T;
@@ -22,7 +25,7 @@ export class DiskCache<T> {
   async get(topic: string): Promise<T | undefined> {
     const elapsed = startTimer();
     const key = makeCacheKey(topic);
-    const filePath = join(CACHE_DIR, `${key}.json`);
+    const filePath = join(resolveCacheDir(), `${key}.json`);
     try {
       const raw = await readFile(filePath, "utf-8");
       const entry = JSON.parse(raw) as DiskEntry<T>;
@@ -41,10 +44,11 @@ export class DiskCache<T> {
 
   async set(topic: string, value: T): Promise<void> {
     const key = makeCacheKey(topic);
-    const filePath = join(CACHE_DIR, `${key}.json`);
+    const cacheDir = resolveCacheDir();
+    const filePath = join(cacheDir, `${key}.json`);
     const entry: DiskEntry<T> = { value, expiresAt: Date.now() + TTL_MS };
     try {
-      await mkdir(CACHE_DIR, { recursive: true });
+      await mkdir(cacheDir, { recursive: true });
       await writeFile(filePath, JSON.stringify(entry), "utf-8");
       observe({ event: "cache.write", source: "disk", key: topic });
     } catch {
