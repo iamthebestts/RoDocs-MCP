@@ -1,8 +1,32 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const runnerMocks = vi.hoisted(() => ({
+  ensureApiIndex: vi.fn(async () => {}),
+  ensureGuideIndex: vi.fn(async () => {}),
+  buildDocsEmbedDocs: vi.fn(async () => [{ id: "Actor", source: "docs" as const, text: "Actor" }]),
+  buildGuidesEmbedDocs: vi.fn(async () => [
+    { id: "scripting/intro.md", source: "guides" as const, text: "scripting intro" },
+  ]),
+}));
+
+vi.mock("../../search/index.js", () => ({
+  ensureApiIndex: runnerMocks.ensureApiIndex,
+  ensureGuideIndex: runnerMocks.ensureGuideIndex,
+}));
+
+vi.mock("../../embedding/sources.js", () => ({
+  buildDocsEmbedDocs: runnerMocks.buildDocsEmbedDocs,
+  buildGuidesEmbedDocs: runnerMocks.buildGuidesEmbedDocs,
+  buildFastflagsEmbedDocs: vi.fn(async () => []),
+  buildDevforumEmbedDocs: vi.fn(async () => []),
+}));
+
 import type { IKeyValueStore } from "../../store/store-interface.js";
 import {
   createEmbeddingIndexer,
   createSeedSourceRunners,
+  runDocsSeed,
+  runGuidesSeed,
   type SeedRunnersDeps,
 } from "../runners.js";
 
@@ -76,5 +100,31 @@ describe("seed runners", () => {
 
     expect(seedFastflagsMock).toHaveBeenCalledTimes(1);
     expect(indexSource).not.toHaveBeenCalled();
+  });
+
+  it("skips building embed docs and calling indexSource when buildEmbeddings is false", async () => {
+    const indexSource = vi.fn().mockResolvedValue(1);
+    const updateSourceState = vi.fn(async () => {});
+    const syncManager = {
+      getSourceState: vi.fn(async () => null),
+      updateSourceState,
+    };
+    const deps = {
+      store: makeStore(),
+      syncManager,
+      githubToken: "tok",
+      embeddingIndexer: { indexSource } as unknown as SeedRunnersDeps["embeddingIndexer"],
+    };
+
+    await runDocsSeed(deps, undefined, { buildEmbeddings: false });
+    await runGuidesSeed(deps, undefined, { buildEmbeddings: false });
+
+    expect(runnerMocks.ensureApiIndex).toHaveBeenCalledWith("tok");
+    expect(runnerMocks.ensureGuideIndex).toHaveBeenCalledWith("tok");
+    expect(runnerMocks.buildDocsEmbedDocs).not.toHaveBeenCalled();
+    expect(runnerMocks.buildGuidesEmbedDocs).not.toHaveBeenCalled();
+    expect(indexSource).not.toHaveBeenCalled();
+    expect(updateSourceState).toHaveBeenCalledWith("seed:docs", expect.anything());
+    expect(updateSourceState).toHaveBeenCalledWith("seed:guides", expect.anything());
   });
 });

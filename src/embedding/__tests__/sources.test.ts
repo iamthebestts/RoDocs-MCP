@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fetchGuideIndex } from "../../scraper/guides.js";
 import { buildDocsEmbedDocs, buildGuidesEmbedDocs } from "../sources.js";
 
 vi.mock("../../scraper/fetch.js", () => ({
@@ -45,5 +46,19 @@ describe("embedding sources", () => {
     expect(docs[0]?.id).toBe("scripting/data/data-stores.md");
     expect(docs[0]?.text).toContain("Data Stores");
     expect(docs[0]?.text).toContain("Persist player data");
+  });
+
+  it("buildGuidesEmbedDocs() indexes path keywords when title and description are empty", async () => {
+    vi.mocked(fetchGuideIndex).mockResolvedValueOnce([
+      {
+        path: "scripting/data/data-stores.md",
+        title: "",
+        description: "",
+        category: "scripting",
+      },
+    ]);
+
+    const docs = await buildGuidesEmbedDocs();
+    expect(docs[0]?.text).toBe("scripting data data stores");
   });
 });

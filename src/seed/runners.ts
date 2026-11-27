@@ -72,28 +72,56 @@ async function indexEmbeddingsIfNeeded(
   return count;
 }
 
+async function runIndexAndEmbedSeed(
+  source: "docs" | "guides",
+  indexPhaseLabel: string,
+  embedPhaseLabel: string,
+  ensureIndex: (githubToken?: string) => Promise<void>,
+  buildEmbedDocs: (githubToken?: string) => Promise<Awaited<ReturnType<typeof buildDocsEmbedDocs>>>,
+  deps: Pick<SeedRunnersDeps, "syncManager" | "githubToken" | "embeddingIndexer">,
+  reporter: SeedProgressReporter,
+  options?: SeedRunOptions,
+): Promise<void> {
+  reporter.onPhase("index", indexPhaseLabel);
+  await ensureIndex(deps.githubToken);
+
+  const activeEmbedder = shouldBuildEmbeddings(options) ? deps.embeddingIndexer : null;
+  if (activeEmbedder === null) {
+    if (deps.syncManager) {
+      await markSeedSourceComplete(deps.syncManager, source);
+    }
+    return;
+  }
+
+  const docs = await buildEmbedDocs(deps.githubToken);
+  const count = await indexEmbeddingsIfNeeded(
+    activeEmbedder,
+    source,
+    docs,
+    deps.syncManager,
+    reporter,
+    embedPhaseLabel,
+  );
+  if (deps.syncManager && count === 0) {
+    await markSeedSourceComplete(deps.syncManager, source);
+  }
+}
+
 export async function runDocsSeed(
   deps: Pick<SeedRunnersDeps, "store" | "syncManager" | "githubToken" | "embeddingIndexer">,
   reporter: SeedProgressReporter = noopSeedProgress,
   options?: SeedRunOptions,
 ): Promise<void> {
-  reporter.onPhase("index", "building API reference BM25 index");
-  await ensureApiIndex(deps.githubToken);
-
-  const docs = await buildDocsEmbedDocs(deps.githubToken);
-  const count = await indexEmbeddingsIfNeeded(
-    shouldBuildEmbeddings(options) ? deps.embeddingIndexer : null,
+  await runIndexAndEmbedSeed(
     "docs",
-    docs,
-    deps.syncManager,
-    reporter,
+    "building API reference BM25 index",
     "generating docs embedding vectors",
+    ensureApiIndex,
+    buildDocsEmbedDocs,
+    deps,
+    reporter,
+    options,
   );
-  if (!deps.embeddingIndexer && deps.syncManager) {
-    await markSeedSourceComplete(deps.syncManager, "docs");
-  } else if (deps.embeddingIndexer && deps.syncManager && count === 0) {
-    await markSeedSourceComplete(deps.syncManager, "docs");
-  }
 }
 
 export async function runGuidesSeed(
@@ -101,23 +129,16 @@ export async function runGuidesSeed(
   reporter: SeedProgressReporter = noopSeedProgress,
   options?: SeedRunOptions,
 ): Promise<void> {
-  reporter.onPhase("index", "building guides BM25 index");
-  await ensureGuideIndex(deps.githubToken);
-
-  const docs = await buildGuidesEmbedDocs(deps.githubToken);
-  const count = await indexEmbeddingsIfNeeded(
-    shouldBuildEmbeddings(options) ? deps.embeddingIndexer : null,
+  await runIndexAndEmbedSeed(
     "guides",
-    docs,
-    deps.syncManager,
-    reporter,
+    "building guides BM25 index",
     "generating guides embedding vectors",
+    ensureGuideIndex,
+    buildGuidesEmbedDocs,
+    deps,
+    reporter,
+    options,
   );
-  if (!deps.embeddingIndexer && deps.syncManager) {
-    await markSeedSourceComplete(deps.syncManager, "guides");
-  } else if (deps.embeddingIndexer && deps.syncManager && count === 0) {
-    await markSeedSourceComplete(deps.syncManager, "guides");
-  }
 }
 
 export async function runFastflagsSeed(

@@ -88,7 +88,7 @@ export async function readCacheStatus(
     details.push({
       source,
       records,
-      vectors: vectorCounts.get(source) ?? null,
+      vectors: sqliteVecAvailable ? (vectorCounts.get(source) ?? 0) : null,
       persistedStatus: readPersistedSeedStatus(metadata),
       lastSyncAt: formatIsoTimestamp(state?.lastSyncAt),
       embeddingsComplete: metadata?.embeddingsComplete === true,

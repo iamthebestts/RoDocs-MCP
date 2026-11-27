@@ -35,11 +35,18 @@ export async function buildDocsEmbedDocs(githubToken?: string): Promise<EmbedDoc
 
 export async function buildGuidesEmbedDocs(githubToken?: string): Promise<EmbedDoc[]> {
   const entries = await fetchGuideIndex(githubToken);
-  return entries.map((entry) => ({
-    id: entry.path,
-    source: "guides",
-    text: `${entry.title} ${entry.description}`.trim(),
-  }));
+  return entries.map((entry) => {
+    const pathText = entry.path
+      .replace(/\.md$/i, "")
+      .replace(/[-_/]+/g, " ")
+      .trim();
+    const text = [entry.title, entry.description, pathText].filter(Boolean).join(" ").trim();
+    return {
+      id: entry.path,
+      source: "guides",
+      text,
+    };
+  });
 }
 
 export async function buildFastflagsEmbedDocs(store: IKeyValueStore): Promise<EmbedDoc[]> {
