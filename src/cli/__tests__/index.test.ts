@@ -1,7 +1,5 @@
-import { spawnSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const CLI = ["--import", "tsx", "src/cli/index.ts"];
 // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ANSI
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 
@@ -54,15 +52,6 @@ vi.mock("../../scraper/guides.js", () => ({
   searchGuides: cliState.searchGuides,
 }));
 
-function run(args: string[], timeoutMs = 20_000) {
-  return spawnSync(process.execPath, [...CLI, ...args], {
-    cwd: process.cwd(),
-    encoding: "utf8",
-    timeout: timeoutMs,
-    env: { ...process.env },
-  });
-}
-
 function stripAnsi(text: string): string {
   return text.replace(ANSI_RE, "");
 }
@@ -103,27 +92,63 @@ describe("cli", () => {
     vi.restoreAllMocks();
   });
 
-  it("prints help output", () => {
-    const result = run(["--help"]);
+  it("prints help output", async () => {
+    const stdoutChunks: string[] = [];
+    const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      stdoutChunks.push(String(chunk));
+      return true;
+    });
 
-    expect(result.status).toBe(0);
-    expect(stripAnsi(result.stdout)).toMatch(/USAGE/);
-    expect(stripAnsi(result.stdout)).toMatch(/api find/);
-    expect(stripAnsi(result.stdout)).toMatch(/--github-token <token>/);
-  }, 60_000);
-
-  it("rejects a missing guide path", () => {
-    const result = run(["--guide", ""]);
-
-    expect(result.status).not.toBe(0);
-    expect(stripAnsi(result.stderr)).toMatch(/--guide requires a path argument/);
+    try {
+      const { main } = await loadCli();
+      await main(["--help"]);
+      const out = stripAnsi(stdoutChunks.join(""));
+      expect(out).toMatch(/USAGE/);
+      expect(out).toMatch(/api find/);
+      expect(out).toMatch(/--github-token <token>/);
+    } finally {
+      stdoutSpy.mockRestore();
+    }
   });
 
-  it("rejects a missing search query", () => {
-    const result = run(["--find", ""]);
+  it("rejects a missing guide path", async () => {
+    const stderrChunks: string[] = [];
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      stderrChunks.push(String(chunk));
+      return true;
+    });
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`EXIT:${code}`);
+    }) as never);
 
-    expect(result.status).not.toBe(0);
-    expect(stripAnsi(result.stderr)).toMatch(/--find requires a query argument/);
+    try {
+      const { main } = await loadCli();
+      await expect(main(["--guide", ""])).rejects.toThrow("EXIT:1");
+      expect(stripAnsi(stderrChunks.join(""))).toMatch(/--guide requires a path argument/);
+    } finally {
+      stderrSpy.mockRestore();
+      exitSpy.mockRestore();
+    }
+  });
+
+  it("rejects a missing search query", async () => {
+    const stderrChunks: string[] = [];
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      stderrChunks.push(String(chunk));
+      return true;
+    });
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`EXIT:${code}`);
+    }) as never);
+
+    try {
+      const { main } = await loadCli();
+      await expect(main(["--find", ""])).rejects.toThrow("EXIT:1");
+      expect(stripAnsi(stderrChunks.join(""))).toMatch(/--find requires a query argument/);
+    } finally {
+      stderrSpy.mockRestore();
+      exitSpy.mockRestore();
+    }
   });
 
   it("passes an explicit github token to the stdio server", async () => {
