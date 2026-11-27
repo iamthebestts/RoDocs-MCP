@@ -4,14 +4,14 @@
  * Measures initialize, tools/list, and find_api_name latency.
  */
 import { spawn } from "node:child_process";
+import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const CLI = join(ROOT, "dist/cli.js");
 // Use real user cache unless explicitly overridden for this smoke run.
-const CACHE_DIR =
-  process.env.RODOCS_SMOKE_CACHE_DIR ??
-  join(process.env.HOME ?? "", ".cache/rodocsmcp");
+const CACHE_DIR = process.env.RODOCS_SMOKE_CACHE_DIR ?? join(homedir(), ".cache/rodocsmcp");
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));

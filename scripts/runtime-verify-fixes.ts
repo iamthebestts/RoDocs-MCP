@@ -3,8 +3,8 @@
  * Usage: pnpm exec tsx scripts/runtime-verify-fixes.ts
  */
 import { mkdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import Database from "better-sqlite3";
 import { load as loadSqliteVec } from "sqlite-vec";
 import { createSeedSourceRunners } from "../src/seed/runners.js";
 import {
@@ -21,7 +21,7 @@ function assert(condition: boolean, message: string): void {
 }
 
 async function main(): Promise<void> {
-  const tmpDir = join("/tmp", `rodocs-runtime-${Date.now()}`);
+  const tmpDir = join(tmpdir(), `rodocs-runtime-${Date.now()}`);
   await mkdir(tmpDir, { recursive: true });
 
   const store = new SqliteStore({ cacheDir: tmpDir });
