@@ -59,7 +59,7 @@ export interface SeedManagerOptions {
   logger?: SeedLogger;
   yieldFn?: () => Promise<void>;
   /** Schedules the next batch tick. Injectable for deterministic tests. */
-  scheduleFn?: (callback: () => void, delayMs: number) => void;
+  scheduleFn?: (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout> | undefined;
 }
 
 export interface SeedSyncManager {
@@ -90,6 +90,7 @@ const DEFAULT_PRIORITY: SeedSource[] = ["docs", "guides", "fastflags", "devforum
 /** Base + ceiling for exponential backoff after a source's batch fails. */
 const SEED_RETRY_BASE_MS = 1_000;
 const SEED_RETRY_MAX_MS = 30_000;
+const IDLE_POLL_MS = 1_000;
 
 function defaultYield(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
@@ -122,7 +123,10 @@ export class SeedManager {
   private readonly rateLimiters: Partial<Record<SeedSource, Pick<RateLimiter, "acquire">>>;
   private readonly logger: SeedLogger;
   private readonly yieldFn: () => Promise<void>;
-  private readonly scheduleFn: (callback: () => void, delayMs: number) => void;
+  private readonly scheduleFn: (
+    callback: () => void,
+    delayMs: number,
+  ) => ReturnType<typeof setTimeout> | undefined;
   private readonly priorityQueue: SeedSource[] = [...DEFAULT_PRIORITY];
   private readonly demandedSources = new Set<SeedSource>();
   private readonly progress = new Map<SeedSource, SeedProgress>();
@@ -130,8 +134,12 @@ export class SeedManager {
   private readonly backoffBySource = new Map<SeedSource, number>();
   private running = false;
   private scheduled = false;
+  private stopped = false;
+  private scheduledTimer: ReturnType<typeof setTimeout> | null = null;
   private startedAt = 0;
   private readonly embeddingsPending = new Set<SeedSource>();
+  private embeddingFailureStreak = 0;
+  private embeddingBackoffMs = 0;
   private startupDb: Database.Database | null = null;
 
   constructor(options: SeedManagerOptions) {
@@ -143,7 +151,9 @@ export class SeedManager {
     this.scheduleFn =
       options.scheduleFn ??
       ((callback, delayMs) => {
-        setTimeout(callback, delayMs);
+        const timer = setTimeout(callback, delayMs);
+        timer.unref?.();
+        return timer;
       });
 
     for (const source of SEED_SOURCES) {
@@ -188,14 +198,20 @@ export class SeedManager {
 
   startBackground(): void {
     if (this.running || this.scheduled) return;
+    this.stopped = false;
     this.startedAt = Date.now();
     this.logger.error("[Seed] startup: scheduling background seed");
     this.scheduleNext();
   }
 
   stop(): void {
+    this.stopped = true;
     this.running = false;
     this.scheduled = false;
+    if (this.scheduledTimer !== null) {
+      clearTimeout(this.scheduledTimer);
+      this.scheduledTimer = null;
+    }
   }
 
   prioritize(source: SeedSource): void {
@@ -219,7 +235,7 @@ export class SeedManager {
   }
 
   async processNextBatch(): Promise<boolean> {
-    if (this.running) return false;
+    if (this.stopped || this.running) return false;
 
     const embedded = await this.tryProcessEmbeddings();
     if (embedded) {
@@ -374,9 +390,16 @@ export class SeedManager {
       const count = await runner.buildEmbeddings();
       await this.persistEmbeddingsComplete(source, count ?? 0);
       this.embeddingsPending.delete(source);
+      this.embeddingFailureStreak = 0;
+      this.embeddingBackoffMs = 0;
       this.logger.error(`[Seed] ${source}: embeddings complete`);
       return true;
     } catch (err: unknown) {
+      this.embeddingFailureStreak += 1;
+      this.embeddingBackoffMs = Math.min(
+        SEED_RETRY_MAX_MS,
+        SEED_RETRY_BASE_MS * 2 ** (this.embeddingFailureStreak - 1),
+      );
       this.logger.error(
         `[Seed] ${source}: buildEmbeddings failed (will retry when idle): ${
           err instanceof Error ? err.message : String(err)
@@ -453,21 +476,40 @@ export class SeedManager {
   }
 
   private scheduleNext(): void {
-    if (this.scheduled) return;
+    if (this.stopped || this.scheduled) return;
+    const next = this.nextSource();
+    const hasEmbeddings = this.embeddingsPending.size > 0;
+    if (next === null && !hasEmbeddings) return;
+
     this.scheduled = true;
     // Per-source retry backoff: delay the tick by the backoff of the source that
     // runs next, so one source's penalty is never consumed or wiped by activity
-    // on other sources. Cleared only when that source succeeds.
-    const next = this.nextSource();
-    const delay = next === null ? 0 : (this.backoffBySource.get(next) ?? 0);
-    this.scheduleFn(() => {
+    // on other sources. When waiting for idle, poll at IDLE_POLL_MS instead of 0ms.
+    let delay: number;
+    if (next !== null && (this.idleDetector.isIdle() || this.demandedSources.has(next))) {
+      delay = Math.max(
+        this.backoffBySource.get(next) ?? 0,
+        this.idleDetector.isIdle() && hasEmbeddings ? this.embeddingBackoffMs : 0,
+      );
+    } else if (hasEmbeddings && this.idleDetector.isIdle()) {
+      delay = this.embeddingBackoffMs;
+    } else {
+      delay = IDLE_POLL_MS;
+    }
+
+    const timer = this.scheduleFn(() => {
+      this.scheduledTimer = null;
       this.scheduled = false;
+      if (this.stopped) return;
       // Final safety net: an error here must never become an unhandled
       // rejection (which Node 24 promotes to uncaughtException, killing the
       // process). Log and keep the pipeline cycling if work remains.
       void this.processNextBatch()
         .then((processed) => {
-          if (processed || this.nextSource() !== null) {
+          if (
+            !this.stopped &&
+            (processed || this.nextSource() !== null || this.embeddingsPending.size > 0)
+          ) {
             this.scheduleNext();
           }
         })
@@ -475,9 +517,15 @@ export class SeedManager {
           this.logger.error(
             `[Seed] scheduler error: ${err instanceof Error ? err.message : String(err)}`,
           );
-          if (this.nextSource() !== null) this.scheduleNext();
+          if (!this.stopped && (this.nextSource() !== null || this.embeddingsPending.size > 0)) {
+            this.scheduleNext();
+          }
         });
     }, delay);
+
+    if (timer !== undefined && !this.stopped) {
+      this.scheduledTimer = timer;
+    }
   }
 
   private nextSource(): SeedSource | null {

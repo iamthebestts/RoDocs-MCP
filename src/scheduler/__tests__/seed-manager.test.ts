@@ -915,4 +915,162 @@ describe("SeedManager", () => {
 
     expect(manager.getProgress("docs").status).toBe("complete");
   });
+
+  it("stop() cancels a pending scheduled timer and prevents subsequent batches", async () => {
+    const runBatch = vi.fn(async () => ({ processed: 50, done: true }));
+    const manager = new SeedManager({
+      syncManager,
+      idleDetector: createIdleDetector(true),
+      runners: [
+        {
+          source: "docs",
+          estimatedTotal: 50,
+          batchSize: DEFAULT_SEED_BATCH_SIZES.docs,
+          runBatch,
+        },
+      ],
+      logger,
+      yieldFn,
+    });
+
+    manager.startBackground();
+    manager.stop();
+
+    await new Promise((r) => setTimeout(r, 20));
+    await expect(manager.processNextBatch()).resolves.toBe(false);
+    expect(runBatch).not.toHaveBeenCalled();
+  });
+
+  it("polls at 1000ms instead of 0ms when waiting for idle", () => {
+    const delays: number[] = [];
+    const manager = new SeedManager({
+      syncManager,
+      idleDetector: createIdleDetector(false),
+      runners: [
+        {
+          source: "docs",
+          estimatedTotal: 50,
+          batchSize: DEFAULT_SEED_BATCH_SIZES.docs,
+          runBatch: async () => ({ processed: 50, done: true }),
+        },
+      ],
+      logger,
+      yieldFn,
+      scheduleFn: (_cb, ms) => {
+        delays.push(ms);
+      },
+    });
+
+    manager.startBackground();
+    expect(delays).toEqual([1_000]);
+  });
+
+  it("keeps polling and runs pending embeddings once idle after all sources complete", async () => {
+    let idle = false;
+    const delays: number[] = [];
+    const pending: Array<() => void> = [];
+    const buildEmbeddings = vi.fn(async () => 1);
+    const makeDoneRunner = (
+      source: "docs" | "guides" | "fastflags" | "devforum",
+    ): SeedSourceRunner => ({
+      source,
+      estimatedTotal: 1,
+      batchSize: 1,
+      runBatch: async () => ({ processed: 1, done: true }),
+      ...(source === "docs" ? { buildEmbeddings } : {}),
+    });
+
+    const manager = new SeedManager({
+      syncManager,
+      idleDetector: { isIdle: () => idle },
+      runners: [
+        makeDoneRunner("docs"),
+        makeDoneRunner("guides"),
+        makeDoneRunner("fastflags"),
+        makeDoneRunner("devforum"),
+      ],
+      logger,
+      yieldFn,
+      scheduleFn: (cb, ms) => {
+        delays.push(ms);
+        pending.push(cb);
+      },
+    });
+
+    manager.prioritize("docs");
+    manager.prioritize("guides");
+    manager.prioritize("fastflags");
+    manager.prioritize("devforum");
+
+    // Run all 4 demanded sources while not idle
+    for (let i = 0; i < 4 && pending.length > 0; i++) {
+      pending.shift()?.();
+      await flushMicrotasks();
+    }
+
+    expect(buildEmbeddings).not.toHaveBeenCalled();
+    // Pending embeddings should still schedule an idle poll tick even with all sources complete
+    expect(pending.length).toBeGreaterThan(0);
+    expect(delays.at(-1)).toBe(1_000);
+
+    // Run one poll tick while still not idle -> continues polling at 1000ms
+    pending.shift()?.();
+    await flushMicrotasks();
+    expect(buildEmbeddings).not.toHaveBeenCalled();
+    expect(pending.length).toBeGreaterThan(0);
+
+    // Become idle -> next tick runs buildEmbeddings
+    idle = true;
+    pending.shift()?.();
+    await flushMicrotasks();
+    expect(buildEmbeddings).toHaveBeenCalledOnce();
+  });
+
+  it("applies exponential backoff when buildEmbeddings fails", async () => {
+    const delays: number[] = [];
+    const pending: Array<() => void> = [];
+    let attempts = 0;
+    const buildEmbeddings = vi.fn(async () => {
+      attempts += 1;
+      if (attempts <= 2) throw new Error("onnx init failed");
+      return 1;
+    });
+    const makeDoneRunner = (
+      source: "docs" | "guides" | "fastflags" | "devforum",
+    ): SeedSourceRunner => ({
+      source,
+      estimatedTotal: 1,
+      batchSize: 1,
+      runBatch: async () => ({ processed: 1, done: true }),
+      ...(source === "docs" ? { buildEmbeddings } : {}),
+    });
+
+    const manager = new SeedManager({
+      syncManager,
+      idleDetector: createIdleDetector(true),
+      runners: [
+        makeDoneRunner("docs"),
+        makeDoneRunner("guides"),
+        makeDoneRunner("fastflags"),
+        makeDoneRunner("devforum"),
+      ],
+      logger,
+      yieldFn,
+      scheduleFn: (cb, ms) => {
+        delays.push(ms);
+        pending.push(cb);
+      },
+    });
+
+    manager.startBackground();
+    // Run docs, then docs embeddings fail #1, guides, fastflags, devforum, then fail #2, then succeed #3
+    while (pending.length > 0 && attempts < 3) {
+      pending.shift()?.();
+      await flushMicrotasks();
+    }
+
+    expect(buildEmbeddings).toHaveBeenCalledTimes(3);
+    expect(delays).toContain(1_000);
+    expect(delays).toContain(2_000);
+  });
 });
