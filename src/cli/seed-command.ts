@@ -53,16 +53,18 @@ export async function runSeedCommand(options: RunSeedCommandOptions): Promise<vo
   const createProgress = options.createProgress ?? createCliSeedProgressReporter;
 
   const progress = createProgress(options.source);
+  let ctx: SeedContext | undefined;
   try {
     progress.onPhase("store", "opening local cache");
-    const ctx = await openContext();
+    ctx = await openContext();
     await options.run(ctx, progress, options.githubToken, options.seedOptions ?? {});
     io.writeStdout(options.formatSuccess(ctx));
-    await ctx.store.close();
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     io.writeStderr(`Failed to seed ${options.failureLabel}: ${message}\n`);
     io.exit(1);
+  } finally {
+    await ctx?.store.close();
   }
 }
 
@@ -120,9 +122,10 @@ export async function runSeedAllCommand(options: RunSeedAllCommandOptions): Prom
       seedDevforum(ctx.store, ctx.syncManager, ctx.indexer, progress, seedOptions));
 
   const progress = createProgress("all");
+  let ctx: SeedContext | undefined;
   try {
     progress.onPhase("store", "opening local cache");
-    const ctx = await openContext();
+    ctx = await openContext();
 
     const seedOptions = options.seedOptions ?? {};
     await runDocs(ctx, progress, options.githubToken, seedOptions);
@@ -131,10 +134,11 @@ export async function runSeedAllCommand(options: RunSeedAllCommandOptions): Prom
     await runDevforum(ctx, progress, seedOptions);
 
     io.writeStdout(options.formatSuccess?.() ?? "Successfully completed all seeds.\n");
-    await ctx.store.close();
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     io.writeStderr(`Failed during --seed-all: ${message}\n`);
     io.exit(1);
+  } finally {
+    await ctx?.store.close();
   }
 }

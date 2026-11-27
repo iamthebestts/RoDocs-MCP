@@ -89,6 +89,31 @@ describe("runSeedCommand", () => {
     expect(handles.stderr.some((line) => line.includes("disk full"))).toBe(true);
     expect(handles.exitCode).toBe(1);
   });
+
+  it("closes store in finally even when run rejects", async () => {
+    const ctx = makeContext();
+    const handles = makeIo();
+
+    await runSeedCommand({
+      source: "docs",
+      failureLabel: "docs",
+      githubToken: undefined,
+      io: handles.io,
+      openContext: async () => ctx,
+      createProgress: () => ({
+        onPhase: () => {},
+        onStep: () => {},
+        onNote: () => {},
+      }),
+      run: async () => {
+        throw new Error("network down");
+      },
+      formatSuccess: () => "\n",
+    });
+
+    expect(ctx.store.close).toHaveBeenCalledOnce();
+    expect(handles.exitCode).toBe(1);
+  });
 });
 
 describe("runSeedAllCommand", () => {
@@ -136,5 +161,28 @@ describe("runSeedAllCommand", () => {
     expect(runs).toEqual(["docs", "guides", "fastflags", "devforum"]);
     expect(stdout.some((line) => line.includes("Successfully completed all seeds"))).toBe(true);
     expect(ctx.store.close).toHaveBeenCalledOnce();
+  });
+
+  it("closes store in finally when runSeedAllCommand fails mid-way", async () => {
+    const ctx = makeContext();
+    const handles = makeIo();
+
+    await runSeedAllCommand({
+      githubToken: undefined,
+      io: handles.io,
+      openContext: async () => ctx,
+      createProgress: () => ({
+        onPhase: () => {},
+        onStep: () => {},
+        onNote: () => {},
+      }),
+      runDocs: async () => {},
+      runGuides: async () => {
+        throw new Error("guides error");
+      },
+    });
+
+    expect(ctx.store.close).toHaveBeenCalledOnce();
+    expect(handles.exitCode).toBe(1);
   });
 });

@@ -1,5 +1,6 @@
+import { realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { runDaemonClient, startDaemonServer } from "../daemon/index.js";
 import { MetricsCollector } from "../metrics/collector.js";
@@ -806,8 +807,12 @@ async function runCacheClearCli(target = "all"): Promise<void> {
       await ctx.indexer.clear(target);
     }
 
-    if (target === "fastflags" || target === "devforum") {
-      await storeDelByPrefix(ctx.store, `${target}:`);
+    if (target === "fastflags") {
+      await storeDelByPrefix(ctx.store, "fastflags:");
+      await storeDelByPrefix(ctx.store, "sync:fastflags:");
+    } else if (target === "devforum") {
+      await storeDelByPrefix(ctx.store, "devforum:");
+      await ctx.store.del("sync:devforum");
     }
     await ctx.store.del(`sync:seed:${target}`);
     await embeddingIndexer?.clearSource(target);
@@ -1240,10 +1245,24 @@ export async function main(
   }
 }
 
+function canonicalPath(filePath: string): string {
+  const resolved = resolvePath(filePath);
+  let real = resolved;
+  try {
+    real = realpathSync(resolved);
+  } catch {
+    real = resolved;
+  }
+  return process.platform === "win32" ? real.toLowerCase() : real;
+}
+
+export function isSameEntryFile(moduleUrl: string, entryPath: string | undefined): boolean {
+  if (entryPath === undefined) return false;
+  return canonicalPath(fileURLToPath(moduleUrl)) === canonicalPath(entryPath);
+}
+
 function isDirectRun(): boolean {
-  const entry = process.argv[1];
-  if (entry === undefined) return false;
-  return import.meta.url === pathToFileURL(resolvePath(entry)).href;
+  return isSameEntryFile(import.meta.url, process.argv[1]);
 }
 
 if (isDirectRun()) {

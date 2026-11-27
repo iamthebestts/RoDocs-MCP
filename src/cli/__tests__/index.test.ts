@@ -34,22 +34,22 @@ vi.mock("@modelcontextprotocol/sdk/server/stdio.js", () => ({
   StdioServerTransport: cliState.FakeTransport,
 }));
 
-vi.mock("../server/index.js", () => ({
+vi.mock("../../server/index.js", () => ({
   createServer: cliState.createServer,
 }));
 
-vi.mock("../daemon/index.js", () => ({
+vi.mock("../../daemon/index.js", () => ({
   runDaemonClient: cliState.runDaemonClient,
   startDaemonServer: cliState.startDaemonServer,
 }));
 
-vi.mock("../scraper/index.js", () => ({
+vi.mock("../../scraper/index.js", () => ({
   scrapeTopic: cliState.scrapeTopic,
   scrapeIndex: cliState.scrapeIndex,
   findClosestApiName: cliState.findClosestApiName,
 }));
 
-vi.mock("../scraper/guides.js", () => ({
+vi.mock("../../scraper/guides.js", () => ({
   fetchGuide: cliState.fetchGuide,
   searchGuides: cliState.searchGuides,
 }));
@@ -90,7 +90,7 @@ function createEntry(name: string) {
 }
 
 async function loadCli() {
-  return import("./index.js");
+  return import("../index.js");
 }
 
 describe("cli", () => {
@@ -108,8 +108,8 @@ describe("cli", () => {
 
     expect(result.status).toBe(0);
     expect(stripAnsi(result.stdout)).toMatch(/USAGE/);
-    expect(stripAnsi(result.stdout)).toMatch(/--find <query>/);
-    expect(stripAnsi(result.stdout)).toMatch(/--github-token <t>/);
+    expect(stripAnsi(result.stdout)).toMatch(/api find/);
+    expect(stripAnsi(result.stdout)).toMatch(/--github-token <token>/);
   }, 60_000);
 
   it("rejects a missing guide path", () => {
