@@ -157,7 +157,7 @@ BM25-searches the Roblox creator-docs repository for guides, tutorials and docum
 ```
 
 ## `get_guide`
-Fetches the full Markdown content of a single Roblox creator guide by its relative path.
+Fetches the full Markdown content of a single Roblox creator guide by its relative path. Returns `isError: true` with a structured error payload if the guide is not found or the fetch fails.
 
 | Parameter | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
@@ -189,7 +189,7 @@ Returns the index of Roblox creator guide paths and their categories.
 ```
 
 ## `get_code_samples`
-Returns code sample metadata for a Roblox API topic.
+Returns code sample metadata for a Roblox API topic. Returns `isError: true` with closest `suggestions` when a topic is not found.
 
 | Parameter | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
@@ -209,7 +209,7 @@ Returns code sample metadata for a Roblox API topic.
 ```
 
 ## `compare_api_members`
-Compares member names across 2 to 5 Roblox API topics and returns shared and topic-specific members.
+Compares member names across 2 to 5 Roblox API topics and returns shared and topic-specific members. Returns `isError: true` if fewer than 2 valid topics resolve, and includes per-topic `errors` if any subset of topics fails.
 
 | Parameter | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
@@ -228,7 +228,7 @@ Compares member names across 2 to 5 Roblox API topics and returns shared and top
 ```
 
 ## `get_api_changelog`
-Returns deprecation and notable tag metadata for a Roblox API topic.
+Returns deprecation and notable tag metadata for a Roblox API topic. Returns `isError: true` with closest `suggestions` when a topic is not found.
 
 | Parameter | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
@@ -258,6 +258,7 @@ Unified cross-source search across docs, guides, FastFlags, and DevForum. Result
 | `query` | `string` | Yes | Free-text query. E.g.: "data store", "FFlagDebug". |
 | `source` | `string` | No | `"all"` (default), `"docs"`, `"guides"`, `"fastflags"`, or `"devforum"`. |
 | `limit` | `number` | No | Max results per source (1–50). Default: 10. |
+| `hybrid` | `boolean` | No | When `true`, combines BM25 with `sqlite-vec` semantic search via RRF (falls back to BM25 when vectors are unavailable). Default: `false`. |
 
 **Example Response**
 ```json
@@ -345,7 +346,7 @@ Searches Roblox FastFlags (FFlags) in the local store (source: MaximumADHD).
 | `query` | `string` | No | Substring or exact flag name. |
 | `kind` | `string` | No | `"FFlag"`, `"FInt"`, `"FString"`, `"FLog"`, `"FBoolean"`, or `"Unknown"`. |
 | `behavior` | `string` | No | `"Fast"`, `"Dynamic"`, `"Synchronized"`, or `"Unknown"`. |
-| `platform` | `string` | No | Platform filter: "Windows", "Mac", "iOS", "Android", "XBox", "Studio". |
+| `platform` | `string` | No | Case-insensitive platform filter: "Windows", "Mac", "iOS", "Android", "XBox", "Studio". |
 | `limit` | `number` | No | Max results (1–100). Default: 50. |
 
 **Example Response**
