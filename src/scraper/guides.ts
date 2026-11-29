@@ -1,6 +1,8 @@
 import axios from "axios";
+import { resolveLuauSynonyms } from "../search/aliases.js";
 import { buildGithubHeaders } from "../utils/github-token.js";
-import { resolveLuauSynonyms } from "./aliases.js";
+import { logger } from "../utils/logger.js";
+import { APP_VERSION } from "../utils/version.js";
 import { MemoryCache } from "./cache.js";
 
 export interface GuideMetadata {
@@ -36,7 +38,7 @@ const GUIDE_TTL_MS = 10 * 60 * 1000;
 const http = axios.create({
   timeout: 20_000,
   headers: {
-    "User-Agent": "rodocsmcp/1.0.0",
+    "User-Agent": `rodocsmcp/${APP_VERSION}`,
     Accept: "application/json, text/plain",
   },
 });
@@ -91,7 +93,8 @@ export async function fetchGuideIndex(githubToken?: string): Promise<GuideMetada
         typeof item.path === "string" &&
         item.path.startsWith(CONTENT_PREFIX) &&
         item.path.endsWith(".md") &&
-        !item.path.startsWith(REFERENCE_PREFIX)
+        !item.path.startsWith(REFERENCE_PREFIX) &&
+        !item.path.toLowerCase().endsWith("/readme.md")
       );
     })
     .map((item) => {
@@ -118,7 +121,8 @@ export async function searchGuides(query: string, githubToken?: string): Promise
     const haystack = `${entry.path} ${entry.title} ${entry.description}`.toLowerCase();
 
     const score = tokens.reduce((acc, token) => {
-      const matches = haystack.match(new RegExp(token, "g"));
+      const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const matches = haystack.match(new RegExp(escaped, "g"));
       return acc + (matches?.length ?? 0);
     }, 0);
 
@@ -132,18 +136,26 @@ export async function searchGuides(query: string, githubToken?: string): Promise
     .map(({ entry }) => entry);
 }
 
-export async function fetchGuide(path: string, githubToken?: string): Promise<GuideResult> {
+export async function fetchGuide(path: string, githubToken?: string): Promise<GuideResult | null> {
   const cached = guideCache.get(path);
   if (cached !== undefined) return cached;
 
   const url = `${RAW_BASE}${path}`;
-  const { data: markdown } = await http.get<string>(url, {
-    headers: buildGithubHeaders({ Accept: "text/plain" }, githubToken),
-  });
+  try {
+    const { data: markdown } = await http.get<string>(url, {
+      headers: buildGithubHeaders({ Accept: "text/plain" }, githubToken),
+    });
 
-  const result: GuideResult = { path, markdown };
-  guideCache.set(path, result);
-  hydrateFrontmatter(path, markdown);
+    const result: GuideResult = { path, markdown };
+    guideCache.set(path, result);
+    hydrateFrontmatter(path, markdown);
 
-  return result;
+    return result;
+  } catch (err) {
+    if (axios.isAxiosError(err) && err.response?.status === 404) {
+      logger.error(`[fetchGuide] 404 for path: ${path} at URL: ${url}`);
+      return null;
+    }
+    throw err;
+  }
 }

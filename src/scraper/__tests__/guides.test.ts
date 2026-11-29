@@ -146,9 +146,10 @@ Body`,
     const first = await fetchGuide("tutorials/save-player-data.md");
     const second = await fetchGuide("tutorials/save-player-data.md");
 
+    expect(first).not.toBeNull();
     expect(first).toBe(second);
-    expect(first.path).toBe("tutorials/save-player-data.md");
-    expect(first.markdown).toContain("# Save Player Data");
+    expect(first?.path).toBe("tutorials/save-player-data.md");
+    expect(first?.markdown).toContain("# Save Player Data");
     expect(entries[0]?.title).toBe("Save Player Data");
     expect(entries[0]?.description).toBe("How to save player data");
     expect(axiosState.get).toHaveBeenCalledTimes(2);
@@ -186,5 +187,19 @@ Body`,
         },
       },
     );
+  });
+
+  it("searchGuides escapes regex metacharacters in queries", async () => {
+    axiosState.get.mockResolvedValue(tree([{ path: "content/en-us/scripting/vector3.md" }]));
+
+    const { searchGuides } = await loadGuides();
+    await expect(searchGuides("C++ vector3 [test]")).resolves.toEqual([
+      {
+        path: "scripting/vector3.md",
+        title: "",
+        description: "",
+        category: "scripting",
+      },
+    ]);
   });
 });
