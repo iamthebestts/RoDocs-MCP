@@ -870,4 +870,40 @@ describe("server", () => {
       errors: [{ topic: "Missing", error: "not found" }],
     });
   });
+
+  it("does not reopen store or start background seeding when shutdown() runs before deferred startup", async () => {
+    const { createServer } = await loadServer();
+    const open = vi.fn().mockResolvedValue(undefined);
+    const close = vi.fn().mockResolvedValue(undefined);
+    let isOpenFlag = true;
+    const customStore = {
+      getPath: () => "/tmp/rodocs-shutdown-test/store.db",
+      get: vi.fn().mockResolvedValue(null),
+      put: vi.fn().mockResolvedValue(undefined),
+      del: vi.fn().mockResolvedValue(undefined),
+      keys: vi.fn().mockResolvedValue([]),
+      countByPrefix: vi.fn().mockResolvedValue(0),
+      clear: vi.fn().mockResolvedValue(undefined),
+      open,
+      close: vi.fn(async () => {
+        isOpenFlag = false;
+        await close();
+      }),
+      isOpen: () => isOpenFlag,
+    };
+
+    const instance = createServer({
+      store: customStore,
+      initializeStore: false,
+      autoStartScheduler: true,
+    });
+    isOpenFlag = false;
+    instance.shutdown();
+
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(open).not.toHaveBeenCalled();
+    expect(serverState.seedManagers[0]?.startBackground).not.toHaveBeenCalled();
+  });
 });

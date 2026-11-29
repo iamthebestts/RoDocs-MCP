@@ -290,4 +290,21 @@ describe("FastFlagSearch", () => {
       expect(captured.filter((e) => e.event === "search.query")).toHaveLength(1);
     });
   });
+
+  it("does not drop filtered matches when global BM25 hits exceed the filtered subset size", async () => {
+    const flags: FastFlag[] = [
+      makeFlag({ name: "FFlagRenderAlpha", kind: "FFlag", platforms: ["windows"] }),
+      makeFlag({ name: "FFlagRenderBeta", kind: "FFlag", platforms: ["windows"] }),
+      makeFlag({ name: "FFlagRenderGamma", kind: "FFlag", platforms: ["windows"] }),
+      makeFlag({ name: "FFlagRenderDelta", kind: "FFlag", platforms: ["windows"] }),
+      makeFlag({ name: "FIntRenderExtraUniqueTarget", kind: "FInt", platforms: ["studio"] }),
+    ];
+    const store = asStore(new MockStore(flags));
+    const searcher = new FastFlagSearch(store);
+
+    const results = await searcher.search({ query: "Render", kind: "FInt", platform: "studio" });
+
+    expect(results).toHaveLength(1);
+    expect(results[0]?.name).toBe("FIntRenderExtraUniqueTarget");
+  });
 });

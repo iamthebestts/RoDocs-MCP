@@ -180,7 +180,8 @@ export async function runDevforumSeed(
   const needsEmbed =
     shouldBuildEmbeddings(options) &&
     deps.embeddingIndexer !== null &&
-    sourceNeedsEmbeddings(db, "devforum", await getDevforumEmbedMetadata(deps.syncManager));
+    (result.added > 0 ||
+      sourceNeedsEmbeddings(db, "devforum", await getDevforumEmbedMetadata(deps.syncManager)));
 
   if (needsEmbed && deps.embeddingIndexer) {
     const embedStartedAt = Date.now();

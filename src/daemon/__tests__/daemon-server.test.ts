@@ -173,6 +173,26 @@ describe("daemon server", () => {
     socket.destroy();
     await daemon.close();
   });
+
+  it("closes cleanly without deadlocking when a client socket is still open", async () => {
+    const store = new FakeStore();
+    const daemon = await startDaemonServer({
+      port: 0,
+      createStore: () => asStore(store),
+      createMcpServer: createEchoServer(),
+    });
+    const socket = await connect(daemon.port);
+    socket.write(encodeFrame({ type: "ping" }));
+    await readFrame(socket, new FrameDecoder());
+
+    // Intentionally do NOT destroy socket before closing the daemon
+    await daemon.close();
+    expect(store.close).toHaveBeenCalledOnce();
+    await vi.waitFor(() => {
+      expect(socket.destroyed || socket.readableEnded).toBe(true);
+    });
+    socket.destroy();
+  });
 });
 
 function readFrames(socket: net.Socket, decoder: FrameDecoder, count: number): Promise<unknown[]> {

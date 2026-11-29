@@ -97,7 +97,7 @@ export class FastFlagSearch {
       }
 
       if (options.query) {
-        const bm25Results = _bm25.search(options.query, flags.length);
+        const bm25Results = _bm25.search(options.query, _cachedFlags.length);
         if (bm25Results.length === 0) return [];
 
         const scoreMap = new Map(bm25Results.map((r) => [r.id, r.score]));

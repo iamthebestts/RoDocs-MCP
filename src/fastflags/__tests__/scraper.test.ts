@@ -165,5 +165,56 @@ describe("FastFlags Module", () => {
       expect(saved?.sources).toHaveLength(1);
       expect(saved?.sources[0]).toMatchObject({ target: "PCClient", sha: "sha2" });
     });
+
+    it("preserves valuesByTarget across 3+ targets after value divergence", async () => {
+      vi.mocked(axios.get)
+        .mockResolvedValueOnce({
+          data: [
+            {
+              name: "PCClient.json",
+              type: "file",
+              download_url: "http://example.com/PCClient.json",
+              sha: "sha1",
+            },
+            {
+              name: "MacClient.json",
+              type: "file",
+              download_url: "http://example.com/MacClient.json",
+              sha: "sha2",
+            },
+            {
+              name: "iOSApp.json",
+              type: "file",
+              download_url: "http://example.com/iOSApp.json",
+              sha: "sha3",
+            },
+            {
+              name: "AndroidApp.json",
+              type: "file",
+              download_url: "http://example.com/AndroidApp.json",
+              sha: "sha4",
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ data: [{ name: "FFlagDivergent", value: true }] })
+        .mockResolvedValueOnce({ data: [{ name: "FFlagDivergent", value: false }] })
+        .mockResolvedValueOnce({ data: [{ name: "FFlagDivergent", value: true }] })
+        .mockResolvedValueOnce({ data: [{ name: "FFlagDivergent", value: false }] });
+
+      await scraper.seed();
+
+      const saved = await store.get<{
+        value: unknown;
+        valuesByTarget?: Record<string, unknown>;
+      }>("fastflags:FFlagDivergent");
+
+      expect(saved?.value).toBeUndefined();
+      expect(saved?.valuesByTarget).toEqual({
+        PCClient: true,
+        MacClient: false,
+        iOSApp: true,
+        AndroidApp: false,
+      });
+    });
   });
 });

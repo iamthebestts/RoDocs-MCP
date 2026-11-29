@@ -145,17 +145,19 @@ export class FastFlagScraper {
     let valuesByTarget = existing.valuesByTarget;
 
     if (incoming.value !== undefined) {
-      if (value === undefined) {
+      if (valuesByTarget !== undefined) {
+        const targetName = incoming.targets[0] || "unknown";
+        valuesByTarget = { ...valuesByTarget, [targetName]: incoming.value };
+        value = undefined;
+      } else if (value === undefined) {
         value = incoming.value;
       } else if (value !== incoming.value) {
         // Divergence
         const targetName = incoming.targets[0] || "unknown";
-        const newValuesByTarget = { ...valuesByTarget };
+        const newValuesByTarget: Record<string, string | number | boolean> = {};
 
         for (const t of existing.targets) {
-          if (value !== undefined) {
-            newValuesByTarget[t] = value;
-          }
+          newValuesByTarget[t] = value;
         }
         newValuesByTarget[targetName] = incoming.value;
 

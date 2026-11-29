@@ -8,6 +8,7 @@ export interface Job {
 }
 
 export class JobRunner {
+  private jobs: Map<string, Job> = new Map();
   private timers: Map<string, NodeJS.Timeout> = new Map();
   private isRunning: boolean = false;
 
@@ -18,12 +19,21 @@ export class JobRunner {
       throw new Error(`Job ${job.name} is mandatory but has no task`);
     }
 
+    this.jobs.set(job.name, job);
     this.scheduleNext(job);
   }
 
   private scheduleNext(job: Job) {
     if (!this.isRunning) return;
-    const timer = setTimeout(() => this.runJob(job), job.intervalMs);
+    const existing = this.timers.get(job.name);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+    }
+    const timer = setTimeout(() => {
+      this.timers.delete(job.name);
+      void this.runJob(job);
+    }, job.intervalMs);
+    timer.unref?.();
     this.timers.set(job.name, timer);
   }
 
@@ -49,7 +59,13 @@ export class JobRunner {
   }
 
   start() {
+    if (this.isRunning) return;
     this.isRunning = true;
+    for (const job of this.jobs.values()) {
+      if (!this.timers.has(job.name)) {
+        this.scheduleNext(job);
+      }
+    }
   }
 
   stop() {

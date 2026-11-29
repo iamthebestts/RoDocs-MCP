@@ -150,4 +150,78 @@ describe("runDevforumSeed embeddings", () => {
     expect(rows.count).toBe(0);
     store.close();
   });
+
+  it("embeds newly added topics even when previous embeddings were already complete", async () => {
+    const store = makeStoreWithDb();
+    const db = store.getDb();
+    db.prepare("INSERT INTO vec_items (id, source, embedding) VALUES (?, ?, ?)").run(
+      "devforum:1",
+      "devforum",
+      new Float32Array(384).fill(0.1),
+    );
+    db.prepare("INSERT INTO kv (key, value) VALUES (?, ?)").run(
+      "devforum:2",
+      JSON.stringify({ id: 2, title: "t2", content: "new body" }),
+    );
+
+    const { buildDevforumEmbedDocs } = await import("../../embedding/sources.js");
+    vi.mocked(buildDevforumEmbedDocs).mockResolvedValueOnce([
+      { id: "devforum:1", source: "devforum", text: "topic content" },
+      { id: "devforum:2", source: "devforum", text: "new topic content" },
+    ]);
+    const { embed } = await import("../../embedding/embedder.js");
+    vi.mocked(embed).mockResolvedValueOnce([
+      new Float32Array(384).fill(0.1),
+      new Float32Array(384).fill(0.2),
+    ]);
+
+    const syncManager = {
+      states: new Map<string, unknown>([
+        [
+          "seed:devforum",
+          {
+            metadata: {
+              embeddingsComplete: true,
+              embeddingsCount: 1,
+            },
+          },
+        ],
+      ]),
+      async getSourceState(key: string) {
+        return (this.states.get(key) as null) ?? null;
+      },
+      async updateSourceState(key: string, state: unknown) {
+        this.states.set(key, state);
+      },
+    };
+
+    const pipeline = {
+      seed: vi.fn().mockResolvedValue({
+        added: 1,
+        lowScore: 0,
+        failed: 0,
+        rejected: 0,
+        bm25Invalidated: true,
+        discoveryFromCache: false,
+      }),
+    } as unknown as DevForumPipeline;
+
+    const { EmbeddingIndexer } = await import("../../embedding/embedding-indexer.js");
+    const embeddingIndexer = new EmbeddingIndexer(store, db);
+
+    await runDevforumSeed({
+      store,
+      syncManager,
+      githubToken: undefined,
+      embeddingIndexer,
+      fastFlagScraper: {} as FastFlagScraper,
+      devForumPipeline: pipeline,
+    });
+
+    const rows = db.prepare("SELECT COUNT(*) AS count FROM vec_items").get() as {
+      count: number;
+    };
+    expect(rows.count).toBe(2);
+    store.close();
+  });
 });

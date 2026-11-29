@@ -341,7 +341,14 @@ export function createServer(options: CreateServerOptions = {}): ServerInstance 
   }
 
   const ownsStore = options.store === undefined;
+  let disposed = false;
+  let startupImmediate: NodeJS.Immediate | null = null;
   const shutdown = () => {
+    disposed = true;
+    if (startupImmediate !== null) {
+      clearImmediate(startupImmediate);
+      startupImmediate = null;
+    }
     if (ownsSeedManager) seedManager.stop();
     if (ownsScheduler) scheduler.stop();
     if (ownsStore) {
@@ -1232,18 +1239,24 @@ export function createServer(options: CreateServerOptions = {}): ServerInstance 
     scheduler.start();
     // Defer startup so the MCP initialize handshake is never blocked. Restore
     // persisted/cli seed progress and detect warm on-disk cache before scheduling.
-    setImmediate(() => {
+    startupImmediate = setImmediate(() => {
+      startupImmediate = null;
+      if (disposed) return;
       const getDb = embeddingIndexerAvailable
         ? () => (store as IKeyValueStore & { getDb(): import("better-sqlite3").Database }).getDb()
         : undefined;
 
       void (async () => {
+        if (disposed) return;
         if (typeof store.isOpen === "function" && !store.isOpen()) {
           await store.open();
         }
+        if (disposed) return;
         await seedManager.prepareStartup({ store, ...(getDb ? { getDb } : {}) });
+        if (disposed) return;
         seedManager.startBackground();
       })().catch((err: unknown) => {
+        if (disposed) return;
         logger.error(
           `[Seed] prepareStartup failed: ${err instanceof Error ? err.message : String(err)}`,
         );
