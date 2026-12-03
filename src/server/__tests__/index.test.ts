@@ -68,6 +68,7 @@ const serverState = vi.hoisted(() => {
     scrapeIndex: vi.fn(),
     scrapeMany: vi.fn(),
     scrapeTopic: vi.fn(),
+    hydrateCodeSamples: vi.fn(async (entry: RobloxDocEntry) => entry),
     search: vi.fn(),
     searchGuides: vi.fn(),
     robloxSearch: vi.fn(),
@@ -107,6 +108,10 @@ vi.mock("../../scraper/index.js", () => ({
   scrapeIndex: serverState.scrapeIndex,
   scrapeMany: serverState.scrapeMany,
   scrapeTopic: serverState.scrapeTopic,
+}));
+
+vi.mock("../../scraper/code-samples.js", () => ({
+  hydrateCodeSamples: serverState.hydrateCodeSamples,
 }));
 
 vi.mock("../../scraper/guides.js", () => ({
@@ -236,6 +241,7 @@ describe("server", () => {
     serverState.stores.length = 0;
     serverState.syncManagers.length = 0;
     serverState.fastFlagSearch.mockResolvedValue([]);
+    serverState.hydrateCodeSamples.mockImplementation(async (entry: RobloxDocEntry) => entry);
     process.argv = [...originalArgv];
     if (originalGithubToken === undefined) {
       delete process.env.GITHUB_TOKEN;
@@ -905,5 +911,73 @@ describe("server", () => {
 
     expect(open).not.toHaveBeenCalled();
     expect(serverState.seedManagers[0]?.startBackground).not.toHaveBeenCalled();
+  });
+
+  it("hydrates code samples in get_code_samples and get_api_reference (unless summaryOnly=true)", async () => {
+    const rawEntry = createEntry("TweenService");
+    rawEntry.class.codeSamples = [
+      {
+        identifier: "Tween-Creation",
+        displayName: "Tween Creation",
+        description: "Summary",
+        language: "luau",
+        code: "",
+      },
+    ];
+
+    const hydratedEntry: RobloxDocEntry = {
+      ...rawEntry,
+      class: {
+        ...rawEntry.class,
+        codeSamples: [
+          {
+            identifier: "Tween-Creation",
+            displayName: "Tween Creation",
+            description: "Hydrated summary",
+            language: "luau",
+            location: "ServerScriptService",
+            code: "local TweenService = game:GetService('TweenService')",
+          },
+        ],
+      },
+    };
+
+    serverState.scrapeTopic.mockResolvedValue({ ok: true, topic: "TweenService", entry: rawEntry });
+    serverState.hydrateCodeSamples.mockResolvedValue(hydratedEntry);
+
+    const { createServer } = await loadServer();
+    const result = createServer({ autoStartScheduler: false }) as unknown as ServerInstance;
+    const server = result.server as unknown as MockServer;
+
+    const samplesRes = (await server.tools
+      .get("get_code_samples")
+      ?.handler({ topic: "TweenService" })) as { content: Array<{ text: string }> };
+    const samplesPayload = JSON.parse(samplesRes.content[0]?.text ?? "[]") as Array<{
+      code: string;
+      location?: string;
+    }>;
+    expect(samplesPayload[0]?.code).toContain("game:GetService('TweenService')");
+    expect(samplesPayload[0]?.location).toBe("ServerScriptService");
+    expect(serverState.hydrateCodeSamples).toHaveBeenCalledTimes(1);
+
+    // summaryOnly=true skips hydration
+    serverState.hydrateCodeSamples.mockClear();
+    await server.tools.get("get_api_reference")?.handler({
+      topic: "TweenService",
+      summaryOnly: true,
+    });
+    expect(serverState.hydrateCodeSamples).not.toHaveBeenCalled();
+
+    // summaryOnly=false hydrates and projects location + code
+    const apiRes = (await server.tools.get("get_api_reference")?.handler({
+      topic: "TweenService",
+      summaryOnly: false,
+    })) as { content: Array<{ text: string }> };
+    const apiPayload = JSON.parse(apiRes.content[0]?.text ?? "{}") as {
+      codeSamples: Array<{ code: string; location?: string }>;
+    };
+    expect(serverState.hydrateCodeSamples).toHaveBeenCalledTimes(1);
+    expect(apiPayload.codeSamples[0]?.code).toContain("game:GetService('TweenService')");
+    expect(apiPayload.codeSamples[0]?.location).toBe("ServerScriptService");
   });
 });

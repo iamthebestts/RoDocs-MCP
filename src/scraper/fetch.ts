@@ -12,6 +12,7 @@ export interface CodeSample {
   description: string;
   language: "luau" | "typescript" | "python" | "other";
   code: string;
+  location?: string | undefined;
 }
 
 export interface RichMember {

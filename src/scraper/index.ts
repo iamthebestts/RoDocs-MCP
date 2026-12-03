@@ -1,9 +1,12 @@
 import { resolveGithubToken } from "../utils/github-token.js";
 import { observe, startTimer } from "../utils/logger.js";
 import { MemoryCache } from "./cache.js";
+import { hydrateCodeSamples } from "./code-samples.js";
 import { DiskCache } from "./disk-cache.js";
 import type { RobloxDocEntry } from "./fetch.js";
 import { fetchIndex, fetchTopic, findClosestMatch } from "./fetch.js";
+
+export { hydrateCodeSamples };
 
 const memCache = new MemoryCache<RobloxDocEntry>();
 const diskCache = new DiskCache<RobloxDocEntry>();

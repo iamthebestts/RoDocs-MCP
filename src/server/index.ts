@@ -5,6 +5,7 @@ import { initDevForumSearch, searchDevForumStore } from "../devforum/search.js";
 import { FastFlagSearch } from "../fastflags/search.js";
 import { Scheduler } from "../scheduler/index.js";
 import type { SeedManager, SeedSource } from "../scheduler/seed-manager.js";
+import { hydrateCodeSamples } from "../scraper/code-samples.js";
 import type { ApiKind, CodeSample, RichMember, RobloxDocEntry } from "../scraper/fetch.js";
 import { fetchGuide, fetchGuideIndex } from "../scraper/guides.js";
 import { scrapeIndex, scrapeMany, scrapeTopic } from "../scraper/index.js";
@@ -48,7 +49,13 @@ interface AIEntry {
   deprecated: boolean;
   deprecationMessage?: string;
   members: AIMember[];
-  codeSamples: Array<{ title: string; language: string; code: string; identifier: string }>;
+  codeSamples: Array<{
+    title: string;
+    language: string;
+    code: string;
+    identifier: string;
+    location?: string;
+  }>;
 }
 
 // ! Shared constants
@@ -101,13 +108,24 @@ function projectCodeSample(sample: CodeSample): {
   language: string;
   code: string;
   identifier: string;
+  location?: string;
 } {
-  return {
+  const projected: {
+    title: string;
+    language: string;
+    code: string;
+    identifier: string;
+    location?: string;
+  } = {
     title: sample.displayName || sample.identifier,
     language: sample.language,
     code: sample.code,
     identifier: sample.identifier,
   };
+  if (sample.location !== undefined) {
+    projected.location = sample.location;
+  }
+  return projected;
 }
 
 interface ProjectForAIOptions {
@@ -399,7 +417,8 @@ export function createServer(options: CreateServerOptions = {}): ServerInstance 
       scheduler.recordActivity();
       try {
         const result = await scrapeTopic(topic, githubToken);
-        const projected = projectForAI(result.entry, {
+        const entry = summaryOnly ? result.entry : await hydrateCodeSamples(result.entry);
+        const projected = projectForAI(entry, {
           includeInherited,
           memberFilter,
           memberKind,
@@ -925,8 +944,8 @@ export function createServer(options: CreateServerOptions = {}): ServerInstance 
     {
       title: "Get Roblox API Code Samples",
       description:
-        "Returns code sample metadata for a Roblox API topic. " +
-        "Use when you want examples without the full API payload.",
+        "Returns Luau code samples with source code for a Roblox API topic. " +
+        "Use when you want working examples without the full API payload.",
       annotations: REMOTE_READ_ANNOTATIONS,
       inputSchema: {
         topic: z
@@ -939,11 +958,12 @@ export function createServer(options: CreateServerOptions = {}): ServerInstance 
       scheduler.recordActivity();
       try {
         const result = await scrapeTopic(topic, githubToken);
+        const hydrated = await hydrateCodeSamples(result.entry);
         return {
           content: [
             {
               type: "text" as const,
-              text: JSON.stringify(result.entry.class.codeSamples, null, 2),
+              text: JSON.stringify(hydrated.class.codeSamples, null, 2),
             },
           ],
         };

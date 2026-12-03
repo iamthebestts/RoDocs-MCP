@@ -5,6 +5,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { runDaemonClient, startDaemonServer } from "../daemon/index.js";
 import { MetricsCollector } from "../metrics/collector.js";
 import { formatMetricsReport } from "../metrics/reporter.js";
+import { hydrateCodeSamples } from "../scraper/code-samples.js";
 import type {
   CodeSample,
   InheritedGroup,
@@ -546,10 +547,11 @@ async function runTopicCli(topic: string, githubToken?: string, jsonOutput = fal
   process.stderr.write(`${dim(`Fetching "${topic}"...`)}\n`);
   try {
     const result = await scrapeTopic(topic, githubToken);
+    const hydratedEntry = await hydrateCodeSamples(result.entry);
     if (jsonOutput) {
-      process.stdout.write(`${JSON.stringify(result.entry, null, 2)}\n`);
+      process.stdout.write(`${JSON.stringify(hydratedEntry, null, 2)}\n`);
     } else {
-      process.stdout.write(`${formatEntry(result.entry)}\n`);
+      process.stdout.write(`${formatEntry(hydratedEntry)}\n`);
     }
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
@@ -990,7 +992,7 @@ async function runModernCommand(
     }
     const provider = requireCommandArg(
       args[1],
-      "setup requires a provider (claude-code, claude, opencode, codex, gemini, cursor, vscode).",
+      "setup requires a provider (claude-code, claude, opencode, codex, gemini, antigravity, cursor, vscode).",
     );
     await runSetup(provider, args.includes("--daemon"), githubToken, args.includes("--local"));
     return true;
@@ -1140,7 +1142,7 @@ export async function main(
     const provider = args[1];
     if (!provider) {
       process.stderr.write(
-        `${c("red", "✖")} --setup requires a provider (claude-code, claude, opencode, codex, gemini, cursor, vscode).\n`,
+        `${c("red", "✖")} --setup requires a provider (claude-code, claude, opencode, codex, gemini, antigravity, cursor, vscode).\n`,
       );
       process.exit(1);
     }

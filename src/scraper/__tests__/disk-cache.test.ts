@@ -6,6 +6,7 @@ const fsState = vi.hoisted(() => {
   const state = {
     mkdir: vi.fn(),
     readFile: vi.fn(),
+    rename: vi.fn(),
     unlink: vi.fn(),
     writeFile: vi.fn(),
     homedir: vi.fn(() => "C:/Users/test"),
@@ -18,6 +19,7 @@ const fsState = vi.hoisted(() => {
 vi.mock("node:fs/promises", () => ({
   mkdir: fsState.mkdir,
   readFile: fsState.readFile,
+  rename: fsState.rename,
   unlink: fsState.unlink,
   writeFile: fsState.writeFile,
 }));
@@ -37,8 +39,9 @@ function cacheDir(): string {
   return join("C:/Users/test", ".cache", "rodocsmcp");
 }
 
-function cachePath(topic: string): string {
-  const key = createHash("sha256").update(`${topic}:engine-hash`).digest("hex");
+function cachePath(topic: string, namespace = ""): string {
+  const payload = namespace ? `${namespace}:${topic}:engine-hash` : `${topic}:engine-hash`;
+  const key = createHash("sha256").update(payload).digest("hex");
   return join(cacheDir(), `${key}.json`);
 }
 
@@ -51,6 +54,8 @@ describe("DiskCache", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
     delete process.env.RODOCS_CACHE_DIR;
+    fsState.rename.mockResolvedValue(undefined);
+    fsState.unlink.mockResolvedValue(undefined);
     captured = [];
     _setLogEventSinkForTesting((e) => captured.push(e));
   });
@@ -94,13 +99,12 @@ describe("DiskCache", () => {
     };
 
     fsState.readFile.mockResolvedValue(JSON.stringify(entry));
-    fsState.unlink.mockResolvedValue(undefined);
 
     await expect(cache.get("DataStoreService")).resolves.toBeUndefined();
     expect(fsState.unlink).toHaveBeenCalledWith(cachePath("DataStoreService"));
   });
 
-  it("creates the cache directory and writes entries", async () => {
+  it("creates the cache directory and writes entries atomically via temp file + rename", async () => {
     const cache = new DiskCache<{ name: string }>();
 
     fsState.mkdir.mockResolvedValue(undefined);
@@ -112,25 +116,42 @@ describe("DiskCache", () => {
 
     expect(fsState.mkdir).toHaveBeenCalledWith(cacheDir(), { recursive: true });
     expect(fsState.writeFile).toHaveBeenCalledTimes(1);
+    expect(fsState.rename).toHaveBeenCalledTimes(1);
 
-    const [filePath, raw, encoding] = fsState.writeFile.mock.calls[0] ?? [];
-    expect(filePath).toBe(cachePath("DataStoreService"));
+    const [tmpPath, raw, encoding] = fsState.writeFile.mock.calls[0] ?? [];
+    const expectedPath = cachePath("DataStoreService");
+    expect(String(tmpPath).startsWith(`${expectedPath}.${process.pid}.`)).toBe(true);
+    expect(String(tmpPath).endsWith(".tmp")).toBe(true);
     expect(encoding).toBe("utf-8");
+    expect(fsState.rename).toHaveBeenCalledWith(tmpPath, expectedPath);
 
     const parsed = JSON.parse(String(raw));
     expect(parsed.value).toEqual({ name: "DataStoreService" });
     expect(parsed.expiresAt).toBe(Date.now() + 24 * 60 * 60 * 1000);
   });
 
-  it("swallows io failures while writing", async () => {
+  it("cleans up temp file and swallows io failures when write or rename fails", async () => {
     const cache = new DiskCache<{ name: string }>();
 
     fsState.mkdir.mockResolvedValue(undefined);
-    fsState.writeFile.mockRejectedValue(new Error("disk full"));
+    fsState.writeFile.mockResolvedValue(undefined);
+    fsState.rename.mockRejectedValueOnce(new Error("rename locked"));
 
     await expect(
       cache.set("DataStoreService", { name: "DataStoreService" }),
     ).resolves.toBeUndefined();
+    const [tmpPath] = fsState.writeFile.mock.calls[0] ?? [];
+    expect(fsState.unlink).toHaveBeenCalledWith(tmpPath);
+  });
+
+  it("isolates keys when a namespace is configured", async () => {
+    const cache = new DiskCache<{ code: string }>("samples");
+    fsState.mkdir.mockResolvedValue(undefined);
+    fsState.writeFile.mockResolvedValue(undefined);
+
+    await cache.set("TweenService", { code: "print(1)" });
+    const expectedPath = cachePath("TweenService", "samples");
+    expect(fsState.rename).toHaveBeenCalledWith(expect.any(String), expectedPath);
   });
 
   it("respects RODOCS_CACHE_DIR environment override", async () => {
@@ -144,7 +165,7 @@ describe("DiskCache", () => {
     fsState.writeFile.mockResolvedValue(undefined);
     await cache.set("Actor", { name: "Actor" });
     expect(fsState.mkdir).toHaveBeenCalledWith(customDir, { recursive: true });
-    expect(fsState.writeFile).toHaveBeenCalledWith(expectedPath, expect.any(String), "utf-8");
+    expect(fsState.rename).toHaveBeenCalledWith(expect.any(String), expectedPath);
 
     fsState.readFile.mockResolvedValue(
       JSON.stringify({ value: { name: "Actor" }, expiresAt: Date.now() + 1000 }),
@@ -190,7 +211,6 @@ describe("DiskCache", () => {
       const cache = new DiskCache<{ name: string }>();
       const entry = { value: { name: "DataStoreService" }, expiresAt: Date.now() - 1 };
       fsState.readFile.mockResolvedValue(JSON.stringify(entry));
-      fsState.unlink.mockResolvedValue(undefined);
 
       await cache.get("DataStoreService");
 
