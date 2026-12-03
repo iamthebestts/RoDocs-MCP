@@ -1,11 +1,31 @@
-dist/
+# dependencies
 node_modules/
 .pnpm-store/
+
+# build / distribution
+dist/
+coverage/
+
+# cache
 .cache/
-*.log
+
+# phase recommendations (not committed)
+.phase4-tooling-recommendations.md
+
+# claude code (local permissions, not shared)
+.claude/settings.local.json
+
+# environment
 .env
 .env.*
 !.env.example
+
+# logs
+*.log
+
+# editor / IDE
+.zed/
+.vscode/
+
+# system
 .DS_Store
-coverage
-.zed
