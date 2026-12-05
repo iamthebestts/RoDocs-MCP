@@ -1,4 +1,8 @@
+<div align="center">
+
 # RoDocsMCP
+
+**Your AI writes broken Roblox code. Give it RoDocs.**
 
 Typed scraper and MCP server for the Roblox Creator Hub API Reference and Guides.
 
@@ -10,28 +14,67 @@ Typed scraper and MCP server for the Roblox Creator Hub API Reference and Guides
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D20-green?style=flat-square" alt="node" height="20" /></a>
 </p>
 
-Provides MCP-compatible AI assistants with structured access to Roblox API + Creator Hub guides.
+</div>
+
+Your AI assistant does not know the current Roblox API. It guesses — and the guess compiles, looks right, and breaks in your game.
+
+RoDocs fixes that. It gives MCP-compatible AI assistants structured access to the real Roblox API reference and Creator Hub guides, so the code they write uses methods that actually exist, with the right signatures.
 
 ![Demo](.github/assets/RoDocs%20preview.gif)
 
 ---
 
-## What It Gives Your AI
+## Before / after
 
-- **API Reference** — exact classes, properties, methods, events, enums, and signatures from Roblox Creator Hub
-- **Creator Hub Guides & Code Samples** — official tutorials and Luau examples
-- **API Changelog & Diff** — track what changed between Roblox engine versions
-- **DevForum & FastFlags** — search community solutions and engine flags
+Ask an AI for a cross-server global leaderboard with MemoryStore SortedMap, with no docs connected:
 
-## MCP Setup
+```lua
+-- What the AI invents without RoDocs
+local map = MemoryStoreService:GetSortedMap("GlobalLeaderboard")
 
-```bash
-npx rodocsmcp --setup claude
+local items = map:GetTopAsync(10) -- ❌ does not exist
+map:SetAsync(tostring(player.UserId), score) -- ❌ no expiration, no sortKey — nothing to sort by
 ```
 
-Supports `claude`, `claude-code`, `cursor`, `codex`, `gemini`, `vscode`, and `opencode`.
+With RoDocs connected, the AI checks `MemoryStoreSortedMap` first and writes the real API:
 
-Or manually:
+```lua
+-- What the AI writes with RoDocs
+local MemoryStoreService = game:GetService("MemoryStoreService")
+local map = MemoryStoreService:GetSortedMap("GlobalLeaderboard")
+
+-- Save a score — the sortKey is what the ordering uses
+map:SetAsync(tostring(player.UserId), score, 86400, score)
+
+-- Top 10, highest first
+local items = map:GetRangeAsync(Enum.SortDirection.Descending, 10)
+for rank, item in items do
+	print(rank, item.key, item.value, item.sortKey)
+end
+```
+
+Same model. Same prompt. The only difference is that one of them could read the documentation.
+
+---
+
+## Quick start — 30 seconds
+
+```bash
+npx rodocs setup claude-code
+```
+
+That is the whole install. Restart your AI client, then ask it something it would normally get wrong.
+
+Supports `claude`, `claude-code`, `cursor`, `codex`, `gemini`, `vscode`, `opencode`, and `antigravity` — e.g. `npx rodocs setup claude-code`.
+
+Then try:
+
+> Build a cross-server global leaderboard with MemoryStore SortedMap: save a player's score and return the top 10.
+
+Watch it call `get_api_reference` for `MemoryStoreSortedMap` before writing a single line.
+
+<details>
+<summary>Manual setup (JSON)</summary>
 
 ```json
 {
@@ -57,28 +100,74 @@ If you need higher GitHub API limits or access to authenticated raw/content fetc
 }
 ```
 
+</details>
+
 ---
 
-## MCP Tools
+## What it gives your AI
+
+- **API Reference** — exact classes, properties, methods, events, enums, and signatures from Roblox Creator Hub
+- **Creator Hub Guides & Code Samples** — official tutorials and Luau examples
+- **API Changelog & Diff** — track what changed between Roblox engine versions
+- **DevForum & FastFlags** — search community solutions and engine flags
+
+---
+
+## MCP tools
 
 All 14 tools are annotated as read-only and idempotent (`readOnlyHint: true`, `idempotentHint: true`). See [docs/mcp-tools.md](docs/mcp-tools.md) for full schemas and examples.
 
-| Tool                      | Description                                             |
-| ------------------------- | ------------------------------------------------------- |
+| Tool                      | Description                                                        |
+| ------------------------- | ------------------------------------------------------------------ |
 | `get_api_reference`       | Fetch API entry (with `memberFilter`, `memberKind`, `summaryOnly`) |
-| `get_many_api_references` | Batch fetch (max 20)                                    |
-| `list_api_names`          | List API names by kind/prefix/limit                     |
-| `find_api_name`           | Resolve closest API name                                |
-| `search_guides`           | Search Creator Guides                                   |
-| `get_guide`               | Fetch guide content                                     |
-| `list_guides`             | List available guides (filterable by category/prefix/limit) |
-| `get_code_samples`        | Fetch code sample metadata                              |
-| `compare_api_members`     | Compare topic members                                   |
-| `get_api_changelog`       | Inspect deprecations and notable tags                   |
-| `roblox_search`           | Multi-source search across docs, guides, FastFlags, and DevForum |
-| `roblox_fastflags`        | Search local FastFlags (MaximumADHD)                    |
-| `roblox_devforum`         | Search locally seeded curated DevForum solutions        |
-| `rodocs_status`           | Report local cache, seed progress, record & vector counts |
+| `get_many_api_references` | Batch fetch (max 20)                                               |
+| `list_api_names`          | List API names by kind/prefix/limit                                |
+| `find_api_name`           | Resolve closest API name                                           |
+| `search_guides`           | Search Creator Guides                                              |
+| `get_guide`               | Fetch guide content                                                |
+| `list_guides`             | List available guides (filterable by category/prefix/limit)        |
+| `get_code_samples`        | Fetch code sample metadata                                         |
+| `compare_api_members`     | Compare topic members                                              |
+| `get_api_changelog`       | Inspect deprecations and notable tags                              |
+| `roblox_search`           | Multi-source search across docs, guides, FastFlags, and DevForum   |
+| `roblox_fastflags`        | Search local FastFlags (MaximumADHD)                               |
+| `roblox_devforum`         | Search locally seeded curated DevForum solutions                   |
+| `rodocs_status`           | Report local cache, seed progress, record & vector counts          |
+
+---
+
+## Troubleshooting
+
+**Your AI client does not see the RoDocs tools**
+
+Re-run the setup command, then restart the client — the setup output tells you when a restart is required for changes to take effect.
+
+```bash
+npx rodocs setup claude-code
+```
+
+**Results look incomplete, or a source returns nothing**
+
+FastFlags and DevForum data live in a local cache that has to be seeded first. Check the state, then seed what is missing:
+
+```bash
+npx rodocs cache status
+npx rodocs seed all --no-embed
+```
+
+From inside your AI client, the `rodocs_status` tool reports local cache, seed progress, record and vector counts.
+
+**GitHub-backed fetches hit rate limits**
+
+Pass a GitHub PAT with `--github-token` or set `GITHUB_TOKEN`. The explicit CLI flag takes precedence over `GITHUB_TOKEN`.
+
+**Something else is wrong**
+
+Run the built-in check before opening an issue — it covers Node, GitHub token, SQLite, `sqlite-vec`, and seed states:
+
+```bash
+npx rodocs doctor
+```
 
 ---
 
@@ -110,17 +199,17 @@ npx rodocsmcp --stdio
 
 ### Commands
 
-| Command                            | Description                                         |
-| ---------------------------------- | --------------------------------------------------- |
-| `serve [--stdio\|--daemon\|--client]` | Start MCP server, TCP daemon, or daemon bridge    |
-| `setup <provider> [--local] [--daemon]` | Configure MCP in IDE/editor                    |
-| `api get\|list\|find`              | Query Roblox API reference                          |
-| `guides search\|get\|list`         | Query Roblox Creator Hub guides                     |
-| `seed <source\|all> [--no-embed]`  | Seed local cache (`docs`, `guides`, `fastflags`, `devforum`, `all`) |
-| `cache status\|path\|clear [src]`  | Inspect or clear local SQLite + BM25 + vector cache |
-| `doctor`                           | Check Node, GitHub token, SQLite, `sqlite-vec`, and seed states |
-| `--github-token <token>`           | Authenticate GitHub requests                        |
-| `--version` / `-v`                 | Print version                                       |
+| Command                                 | Description                                                         |
+| --------------------------------------- | ------------------------------------------------------------------- |
+| `serve [--stdio\|--daemon\|--client]`   | Start MCP server, TCP daemon, or daemon bridge                      |
+| `setup <provider> [--local] [--daemon]` | Configure MCP in IDE/editor                                         |
+| `api get\|list\|find`                   | Query Roblox API reference                                          |
+| `guides search\|get\|list`              | Query Roblox Creator Hub guides                                     |
+| `seed <source\|all> [--no-embed]`       | Seed local cache (`docs`, `guides`, `fastflags`, `devforum`, `all`) |
+| `cache status\|path\|clear [src]`       | Inspect or clear local SQLite + BM25 + vector cache                 |
+| `doctor`                                | Check Node, GitHub token, SQLite, `sqlite-vec`, and seed states     |
+| `--github-token <token>`                | Authenticate GitHub requests                                        |
+| `--version` / `-v`                      | Print version                                                       |
 
 ### Authentication
 
@@ -136,12 +225,7 @@ The explicit CLI flag takes precedence over `GITHUB_TOKEN`.
 ## Programmatic API
 
 ```ts
-import {
-  scrapeTopic,
-  scrapeMany,
-  scrapeIndex,
-  findClosestApiName,
-} from "rodocsmcp";
+import { scrapeTopic, scrapeMany, scrapeIndex, findClosestApiName } from "rodocsmcp";
 
 await scrapeTopic("Actor");
 await scrapeMany(["Vector3", "CFrame"]);
@@ -151,7 +235,7 @@ await findClosestApiName("tweenserv");
 
 ---
 
-## Build from Source
+## Build from source
 
 **Requirements:** Node.js >= 20.10.0, pnpm >= 10
 
@@ -204,6 +288,8 @@ pnpm test
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+If RoDocs saved you from debugging an API that never existed, a ⭐ helps other Roblox developers find it.
+
 ## License
 
-[MIT](LICENSE)
+[MIT](./LICENSE)
