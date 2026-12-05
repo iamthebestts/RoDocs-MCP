@@ -62,7 +62,9 @@ async function indexEmbeddingsIfNeeded(
 ): Promise<number> {
   if (!embeddingIndexer) return 0;
   reporter.onPhase("embed", phaseLabel);
-  const count = await embeddingIndexer.indexSource(source, docs);
+  const count = await embeddingIndexer.indexSource(source, docs, {
+    onProgress: (done, total, label) => reporter.onStep(done, total, label),
+  });
   if (syncManager) {
     await markSeedSourceComplete(syncManager, source, {
       embeddingsComplete: true,
@@ -152,7 +154,9 @@ export async function runFastflagsSeed(
   if (deps.embeddingIndexer && shouldBuildEmbeddings(options)) {
     reporter.onPhase("embed", "generating fastflags embedding vectors");
     const docs = await buildFastflagsEmbedDocs(deps.store);
-    const count = await deps.embeddingIndexer.indexSource("fastflags", docs);
+    const count = await deps.embeddingIndexer.indexSource("fastflags", docs, {
+      onProgress: (done, total, label) => reporter.onStep(done, total, label),
+    });
     if (deps.syncManager) {
       await markSeedSourceComplete(deps.syncManager, "fastflags", {
         seededItems: result.added + result.updated,
@@ -187,7 +191,9 @@ export async function runDevforumSeed(
     const embedStartedAt = Date.now();
     reporter.onPhase("embed", "generating devforum embedding vectors");
     const docs = await buildDevforumEmbedDocs(deps.store);
-    const count = await deps.embeddingIndexer.indexSource("devforum", docs);
+    const count = await deps.embeddingIndexer.indexSource("devforum", docs, {
+      onProgress: (done, total, label) => reporter.onStep(done, total, label),
+    });
     reporter.onPhaseEnd?.("embed", {
       elapsedMs: Date.now() - embedStartedAt,
       detail: `${count} vectors`,

@@ -180,6 +180,15 @@ export const PROVIDERS: Record<string, Provider> = {
       return mergeJsonConfig(existing, "rodocs", server, ["mcpServers"]);
     },
   },
+  antigravity: {
+    name: "Antigravity",
+    supportsLocal: false,
+    needsRestart: true,
+    resolvePath: () => path.join(os.homedir(), ".gemini", "config", "mcp_config.json"),
+    buildConfig: (existing, server) => {
+      return mergeJsonConfig(existing, "rodocs", server, ["mcpServers"]);
+    },
+  },
   cursor: {
     name: "Cursor",
     supportsLocal: false,

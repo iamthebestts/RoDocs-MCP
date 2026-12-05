@@ -365,4 +365,28 @@ describe("setup", () => {
       expect(json.mcpServers.rodocs.env).toEqual({});
     });
   });
+
+  describe("antigravity", () => {
+    it("should resolve path to ~/.gemini/config/mcp_config.json", () => {
+      const p = getProvider("antigravity").resolvePath({ local: false });
+      expect(p).toBe(path.join(tmpDir, ".gemini", "config", "mcp_config.json"));
+    });
+
+    it("should configure and merge into existing mcp_config.json", async () => {
+      const configPath = path.join(tmpDir, ".gemini", "config", "mcp_config.json");
+      await fs.mkdir(path.dirname(configPath), { recursive: true });
+      await fs.writeFile(
+        configPath,
+        JSON.stringify({ mcpServers: { other: { command: "other" } } }, null, 2),
+      );
+
+      await runSetup("antigravity", false);
+
+      const json = JSON.parse(await fs.readFile(configPath, "utf-8"));
+      expect(json.mcpServers.other).toEqual({ command: "other" });
+      expect(json.mcpServers.rodocs).toBeDefined();
+      expect(json.mcpServers.rodocs.command).toBe("npx");
+      expect(json.mcpServers.rodocs.args).toEqual(["-y", "rodocsmcp"]);
+    });
+  });
 });

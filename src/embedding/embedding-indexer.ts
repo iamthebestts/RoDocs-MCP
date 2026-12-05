@@ -20,7 +20,7 @@ type ChangedDoc = {
   hash: string;
 };
 
-const DEFAULT_CHECKPOINT_CHUNK_SIZE = 128;
+const DEFAULT_CHECKPOINT_CHUNK_SIZE = 16;
 
 function hashText(text: string): string {
   return createHash("sha256").update(text).digest("hex");
@@ -49,7 +49,11 @@ export class EmbeddingIndexer {
     private readonly chunkSize = DEFAULT_CHECKPOINT_CHUNK_SIZE,
   ) {}
 
-  async indexSource(source: string, docs: EmbedDoc[]): Promise<number> {
+  async indexSource(
+    source: string,
+    docs: EmbedDoc[],
+    options?: { onProgress?: (done: number, total: number, label: string) => void },
+  ): Promise<number> {
     const uniqueDocs = dedupeEmbedDocs(docs);
     if (uniqueDocs.length === 0) return 0;
 
@@ -81,6 +85,7 @@ export class EmbeddingIndexer {
     );
 
     const step = Math.max(1, this.chunkSize);
+    options?.onProgress?.(0, docsToEmbed.length, "embedding");
     for (let offset = 0; offset < docsToEmbed.length; offset += step) {
       const chunk = docsToEmbed.slice(offset, offset + step);
       const texts = chunk.map((item) => item.doc.text);
@@ -107,6 +112,11 @@ export class EmbeddingIndexer {
           key: metadataKey(source, item.doc.id),
           value: { hash: item.hash },
         })),
+      );
+      options?.onProgress?.(
+        Math.min(offset + chunk.length, docsToEmbed.length),
+        docsToEmbed.length,
+        "embedding",
       );
     }
 
